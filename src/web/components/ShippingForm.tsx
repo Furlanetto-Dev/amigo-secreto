@@ -100,6 +100,7 @@ async function fetchCepClientSide(digits: string): Promise<CepAddress | null> {
 
 export function ShippingForm({
   mode,
+  ownPublicKeyPem,
   recipientPublicKeyPem,
   recipientFingerprint,
   alreadySubmitted,
@@ -111,6 +112,7 @@ export function ShippingForm({
   onSaved,
 }: {
   mode: "draft" | "final";
+  ownPublicKeyPem: string;
   recipientPublicKeyPem: string;
   recipientFingerprint: string;
   alreadySubmitted: boolean;
@@ -314,7 +316,11 @@ export function ShippingForm({
       if (mode === "draft") {
         await api.saveDraftProfile(envelope);
       } else {
-        await api.saveEncryptedProfile(envelope);
+        const selfCopy = await encryptForRecipient(payload, ownPublicKeyPem);
+        await Promise.all([
+          api.saveEncryptedProfile(envelope),
+          api.saveDraftProfile(selfCopy),
+        ]);
       }
       setSavedJustNow(true);
       onSaved();
@@ -449,7 +455,7 @@ export function ShippingForm({
               {profileUpdatedAt
                 ? ` em ${new Date(profileUpdatedAt).toLocaleString("pt-BR")}`
                 : ""}
-              . Para corrigir algum campo, basta preencher novamente e salvar por cima.
+              . Você pode editar qualquer campo abaixo e salvar novamente quando precisar.
             </>
           )}
         </div>

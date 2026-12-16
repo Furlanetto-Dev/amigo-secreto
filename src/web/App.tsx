@@ -360,6 +360,7 @@ export function App() {
         {activeTab === "shipping" && me.phase === "open" ? (
           <ShippingForm
             mode="draft"
+            ownPublicKeyPem={me.user.publicKeyPem}
             recipientPublicKeyPem={me.user.publicKeyPem}
             recipientFingerprint={me.user.publicKeyFingerprint}
             alreadySubmitted={Boolean(me.user.draftEncryptedProfile)}
@@ -378,6 +379,7 @@ export function App() {
         me.secretSantaKeyFingerprint ? (
           <ShippingForm
             mode="final"
+            ownPublicKeyPem={me.user.publicKeyPem}
             recipientPublicKeyPem={me.secretSantaPublicKeyPem}
             recipientFingerprint={me.secretSantaKeyFingerprint}
             alreadySubmitted={me.user.hasSubmittedProfile}
