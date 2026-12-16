@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { KeyRound, Terminal } from "lucide-react";
+import { Info, KeyRound, Terminal } from "lucide-react";
 import {
   deriveClientSecrets,
   exportKeyWrapKeyBase64,
@@ -146,35 +146,55 @@ export function AuthScreen({
   }
 
   return (
-    <div className="grain flex min-h-dvh flex-col items-center justify-center px-4 py-12">
-      <div className="w-full max-w-md space-y-6 animate-fade-in">
-        <div className="flex flex-col items-center text-center">
-          <Logo size="lg" />
-          <p className="mt-2 text-[14px] text-soft">
-            {phase === "open"
-              ? "Inscrições abertas. Crie sua conta para gerar suas chaves antes do sorteio."
-              : "Sorteio realizado. Entre na sua conta para ver quem você tirou."}
-          </p>
-        </div>
+    <div className="grain flex min-h-dvh flex-col">
+      {phase === "drawn" ? (
+        <header className="border-b border-warn/30 bg-warn/10 px-4 py-3 text-center">
+          <div className="mx-auto flex max-w-2xl items-center justify-center gap-2.5 text-[13px] text-warn">
+            <Info className="h-4 w-4 shrink-0" />
+            <p>
+              <strong className="font-semibold text-ink">
+                Inscrições encerradas: o amigo secreto já foi sorteado.
+              </strong>{" "}
+              Não é mais possível criar novas contas. Entre com o login que você já cadastrou.
+            </p>
+          </div>
+        </header>
+      ) : null}
 
-        <CountdownBanner countdownAt={countdownAt} phase={phase} compact />
+      <div className="flex flex-1 flex-col items-center justify-center px-4 py-12">
+        <div className="w-full max-w-md space-y-6 animate-fade-in">
+          <div className="flex flex-col items-center text-center">
+            <Logo size="lg" />
+            <p className="mt-2 text-[14px] text-soft">
+              {phase === "open"
+                ? "Inscrições abertas. Crie sua conta para gerar suas chaves antes do sorteio."
+                : "Entre na sua conta para revelar quem você tirou e preencher seus dados."}
+            </p>
+          </div>
 
-        <div className={`${cardClass} space-y-5 p-6`}>
-          {phase === "open" ? (
-            <div className="flex justify-center">
-              <Segmented
-                value={tab}
-                onChange={(next) => {
-                  setTab(next);
-                  setError(null);
-                }}
-                options={[
-                  { value: "register", label: "Criar conta" },
-                  { value: "login", label: "Entrar" },
-                ]}
-              />
-            </div>
-          ) : null}
+          <CountdownBanner countdownAt={countdownAt} phase={phase} compact />
+
+          <div className={`${cardClass} space-y-5 p-6`}>
+            {phase === "open" ? (
+              <div className="flex justify-center">
+                <Segmented
+                  value={tab}
+                  onChange={(next) => {
+                    setTab(next);
+                    setError(null);
+                  }}
+                  options={[
+                    { value: "register", label: "Criar conta" },
+                    { value: "login", label: "Entrar" },
+                  ]}
+                />
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-3.5">
+                <h1 className="type-heading-sm text-ink">Entrar</h1>
+                <Badge tone="warn">Inscrições fechadas</Badge>
+              </div>
+            )}
 
           <form
             onSubmit={tab === "register" && phase === "open" ? handleRegister : handleLogin}
@@ -289,6 +309,7 @@ export function AuthScreen({
             </Button>
           </form>
         </div>
+      </div>
       </div>
     </div>
   );
