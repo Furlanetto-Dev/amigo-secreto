@@ -24,6 +24,7 @@ export const eventState = pgTable("event_state", {
   phase: text("phase").$type<EventPhase>().notNull().default("open"),
   drawnAt: timestamp("drawn_at", { withTimezone: true }),
   countdownAt: timestamp("countdown_at", { withTimezone: true }),
+  revealAt: timestamp("reveal_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -38,6 +39,8 @@ export const users = pgTable("users", {
   publicKeyPem: text("public_key_pem").notNull(),
   publicKeyFingerprint: text("public_key_fingerprint").notNull(),
   encryptedPrivateKey: jsonb("encrypted_private_key").$type<EncryptedPrivateKeyBlob | null>(),
+  draftEncryptedProfile: jsonb("draft_encrypted_profile").$type<EncryptedEnvelope | null>(),
+  draftUpdatedAt: timestamp("draft_updated_at", { withTimezone: true }),
   encryptedProfile: jsonb("encrypted_profile").$type<EncryptedEnvelope | null>(),
   profileUpdatedAt: timestamp("profile_updated_at", { withTimezone: true }),
   giftSentStatus: text("gift_sent_status").$type<GiftSentStatus>().notNull().default("none"),

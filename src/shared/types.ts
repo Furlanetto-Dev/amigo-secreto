@@ -44,6 +44,7 @@ export interface PublicParticipant {
   username: string;
   keyMode: KeyMode;
   publicKeyFingerprint: string;
+  hasDraftProfile: boolean;
   hasSubmittedProfile: boolean;
   giftSentStatus: GiftSentStatus;
   giftReceived: boolean;
@@ -68,6 +69,8 @@ export interface MeResponse {
     publicKeyFingerprint: string;
     keyWrapSalt: string;
     encryptedPrivateKey: EncryptedPrivateKeyBlob | null;
+    draftEncryptedProfile: EncryptedEnvelope | null;
+    draftUpdatedAt: string | null;
     hasSubmittedProfile: boolean;
     profileUpdatedAt: string | null;
     giftSentStatus: GiftSentStatus;
@@ -76,6 +79,7 @@ export interface MeResponse {
   phase: EventPhase;
   drawnAt: string | null;
   countdownAt: string | null;
+  revealAt: string | null;
   participants: PublicParticipant[];
   target: TargetInfo | null;
   secretSantaPublicKeyPem: string | null;

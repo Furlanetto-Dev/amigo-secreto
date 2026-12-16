@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
-import { importKeyWrapKeyBase64, unwrapPrivateKeyPem } from "@/shared/crypto";
-import type { BuildMeta, EventPhase, MeResponse } from "@/shared/types";
+import {
+  decryptEnvelope,
+  encryptForRecipient,
+  importKeyWrapKeyBase64,
+  unwrapPrivateKeyPem,
+} from "@/shared/crypto";
+import type { BuildMeta, EventPhase, MeResponse, ShippingProfilePayload } from "@/shared/types";
 import { AdminPage } from "@/web/components/AdminPage";
 import { AnonymousChat } from "@/web/components/AnonymousChat";
 import { AuthScreen } from "@/web/components/AuthScreen";
 import { GateScreen } from "@/web/components/GateScreen";
 import { HomeOverview } from "@/web/components/HomeOverview";
+import { LiveDrawOverlay } from "@/web/components/LiveDrawOverlay";
+import { RulesTab } from "@/web/components/RulesTab";
 import { ShippingForm } from "@/web/components/ShippingForm";
 import { TargetView } from "@/web/components/TargetView";
 import {
@@ -23,7 +30,7 @@ import {
   loadSessionWrapKey,
 } from "@/web/lib/api";
 
-type DashboardTab = "home" | "target" | "shipping" | "chat";
+type DashboardTab = "home" | "target" | "shipping" | "chat" | "rules";
 
 export function App() {
   const [route, setRoute] = useState<string>(() => window.location.pathname);
@@ -31,11 +38,18 @@ export function App() {
   const [gateUnlocked, setGateUnlocked] = useState(false);
   const [phase, setPhase] = useState<EventPhase>("open");
   const [countdownAt, setCountdownAt] = useState<string | null>(null);
+  const [revealAt, setRevealAt] = useState<string | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
   const [buildMeta, setBuildMeta] = useState<BuildMeta>({ commit: null, builtAt: null });
   const [auditOpen, setAuditOpen] = useState(false);
   const [tab, setTab] = useState<DashboardTab>("home");
   const [refreshing, setRefreshing] = useState(false);
+
+  // Estado da animacao ao vivo quando o sorteio roda com o participante conectado
+  const [showLiveDraw, setShowLiveDraw] = useState(false);
+  const [autoSyncedDraft, setAutoSyncedDraft] = useState(false);
+  const prevPhaseRef = useRef<EventPhase | null>(null);
+  const autoForwardAttemptedRef = useRef(false);
 
   useEffect(() => {
     const onPop = () => setRoute(window.location.pathname);
@@ -50,36 +64,96 @@ export function App() {
     }
   }
 
-  const refreshState = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    else setRefreshing(true);
+  // Re-criptografa automaticamente o rascunho pre-sorteio assim que o sorteio existe e a chave esta destrancada
+  const tryAutoForwardDraft = useCallback(async (meData: MeResponse): Promise<boolean> => {
+    if (
+      meData.phase !== "drawn" ||
+      meData.user.hasSubmittedProfile ||
+      !meData.user.draftEncryptedProfile ||
+      !meData.secretSantaPublicKeyPem ||
+      meData.user.keyMode !== "managed" ||
+      !meData.user.encryptedPrivateKey
+    ) {
+      return false;
+    }
+    const wrapB64 = loadSessionWrapKey();
+    if (!wrapB64) return false;
     try {
-      const [status, meta] = await Promise.all([
-        api.getStatus(),
-        api.getBuildMeta().catch(() => ({ commit: null, builtAt: null })),
-      ]);
-      setBuildMeta(meta);
-      setGateUnlocked(status.gateUnlocked);
-      setPhase(status.phase);
-      setCountdownAt(status.countdownAt);
-
-      if (status.gateUnlocked && status.authenticated) {
-        const meData = await api.getMe();
-        setMe(meData);
-        setPhase(meData.phase);
-        setCountdownAt(meData.countdownAt);
-      } else {
-        setMe(null);
-      }
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        setMe(null);
-      }
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      const wrapKey = await importKeyWrapKeyBase64(wrapB64);
+      const privPem = await unwrapPrivateKeyPem(meData.user.encryptedPrivateKey, wrapKey);
+      const payload = await decryptEnvelope<ShippingProfilePayload>(
+        meData.user.draftEncryptedProfile,
+        privPem,
+      );
+      const finalEnvelope = await encryptForRecipient(
+        { ...payload, updatedAt: new Date().toISOString() },
+        meData.secretSantaPublicKeyPem,
+      );
+      await api.saveEncryptedProfile(finalEnvelope);
+      return true;
+    } catch {
+      return false;
     }
   }, []);
+
+  const refreshState = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      else setRefreshing(true);
+      try {
+        const [status, meta] = await Promise.all([
+          api.getStatus(),
+          api.getBuildMeta().catch(() => ({ commit: null, builtAt: null })),
+        ]);
+        setBuildMeta(meta);
+        setGateUnlocked(status.gateUnlocked);
+        setPhase(status.phase);
+        setCountdownAt(status.countdownAt);
+        setRevealAt(status.revealAt);
+
+        if (status.gateUnlocked && status.authenticated) {
+          let meData = await api.getMe();
+          const wasOpen = prevPhaseRef.current === "open";
+          prevPhaseRef.current = meData.phase;
+
+          // Tenta entregar rascunho automaticamente se acabou de entrar na fase drawn
+          if (
+            meData.phase === "drawn" &&
+            !meData.user.hasSubmittedProfile &&
+            meData.user.draftEncryptedProfile &&
+            !autoForwardAttemptedRef.current
+          ) {
+            autoForwardAttemptedRef.current = true;
+            const forwarded = await tryAutoForwardDraft(meData);
+            if (forwarded) {
+              setAutoSyncedDraft(true);
+              meData = await api.getMe();
+            }
+          }
+
+          setMe(meData);
+          setPhase(meData.phase);
+          setCountdownAt(meData.countdownAt);
+          setRevealAt(meData.revealAt);
+
+          if (wasOpen && meData.phase === "drawn" && meData.target) {
+            setShowLiveDraw(true);
+          }
+        } else {
+          setMe(null);
+          prevPhaseRef.current = null;
+        }
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          setMe(null);
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [tryAutoForwardDraft],
+  );
 
   useEffect(() => {
     if (route !== "/admin") {
@@ -89,8 +163,29 @@ export function App() {
     }
   }, [route, refreshState]);
 
+  // Polling ao vivo enquanto esta na fase 1 ('open'): dispara a animacao assim que o admin clicar em sortear
+  useEffect(() => {
+    if (route === "/admin" || !me || me.phase !== "open") return;
+    const id = window.setInterval(async () => {
+      try {
+        const status = await api.getStatus();
+        if (status.phase === "drawn") {
+          await refreshState(true);
+        } else if (status.countdownAt !== countdownAt || status.revealAt !== revealAt) {
+          setCountdownAt(status.countdownAt);
+          setRevealAt(status.revealAt);
+        }
+      } catch {
+        // ignora erro temporario de rede
+      }
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [countdownAt, me, refreshState, revealAt, route]);
+
   async function handleLogout() {
     clearSessionWrapKey();
+    autoForwardAttemptedRef.current = false;
+    prevPhaseRef.current = null;
     await api.logout();
     setMe(null);
     await refreshState(false);
@@ -111,7 +206,7 @@ export function App() {
       a.click();
       URL.revokeObjectURL(url);
     } catch {
-      // ignora se a chave não estiver destrancada na sessão
+      // ignora
     }
   }
 
@@ -136,13 +231,45 @@ export function App() {
       <AuthScreen
         phase={phase}
         countdownAt={countdownAt}
+        revealAt={revealAt}
         onAuthenticated={() => void refreshState(false)}
       />
     );
   }
 
   const canDownloadBackup =
-    me.user.keyMode === "managed" && Boolean(loadSessionWrapKey()) && Boolean(me.user.encryptedPrivateKey);
+    me.user.keyMode === "managed" &&
+    Boolean(loadSessionWrapKey()) &&
+    Boolean(me.user.encryptedPrivateKey);
+
+  const openTabs: Array<{ value: DashboardTab; label: string; badge?: string }> = [
+    { value: "home", label: "Início" },
+    {
+      value: "shipping",
+      label: "Meus dados",
+      badge: me.user.draftEncryptedProfile ? "OK" : undefined,
+    },
+    { value: "rules", label: "Regras" },
+  ];
+
+  const drawnTabs: Array<{ value: DashboardTab; label: string; badge?: string }> = [
+    { value: "home", label: "Início" },
+    {
+      value: "target",
+      label: "Quem eu tirei",
+      badge: me.target?.hasSubmittedProfile ? "OK" : undefined,
+    },
+    {
+      value: "shipping",
+      label: "Meus dados",
+      badge: me.user.hasSubmittedProfile ? "OK" : "!",
+    },
+    { value: "chat", label: "Chat anônimo" },
+    { value: "rules", label: "Regras" },
+  ];
+
+  const activeTab: DashboardTab =
+    me.phase === "open" && (tab === "target" || tab === "chat") ? "home" : tab;
 
   return (
     <div className="min-h-dvh pb-16">
@@ -187,79 +314,99 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-4xl space-y-6 px-4 pt-6">
-        {me.phase === "open" ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Segmented
+            value={activeTab}
+            onChange={setTab}
+            options={me.phase === "open" ? openTabs : drawnTabs}
+          />
+
+          {canDownloadBackup && me.phase === "drawn" ? (
+            <Button variant="ghost" size="sm" onClick={() => void handleDownloadKeyBackup()}>
+              <Download className="h-3.5 w-3.5" />
+              Backup .pem
+            </Button>
+          ) : null}
+        </div>
+
+        {autoSyncedDraft && me.phase === "drawn" ? (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-ok/35 bg-ok/10 px-4 py-3 text-[13px] text-ok">
+            <span>
+              Seu endereço preenchido antes do sorteio foi re-criptografado automaticamente e
+              entregue para quem tirou você.
+            </span>
+            <button
+              type="button"
+              onClick={() => setAutoSyncedDraft(false)}
+              className="font-mono text-[11px] underline underline-offset-4"
+            >
+              OK
+            </button>
+          </div>
+        ) : null}
+
+        {activeTab === "home" ? (
           <HomeOverview
             me={me}
             canDownloadBackup={canDownloadBackup}
             onDownloadBackup={() => void handleDownloadKeyBackup()}
             onStatusUpdated={() => void refreshState(true)}
+            onGoToTab={(nextTab) => setTab(nextTab)}
           />
-        ) : (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <Segmented
-                value={tab}
-                onChange={setTab}
-                options={[
-                  {
-                    value: "home",
-                    label: "Início",
-                  },
-                  {
-                    value: "target",
-                    label: "Quem eu tirei",
-                    badge: me.target?.hasSubmittedProfile ? "OK" : undefined,
-                  },
-                  {
-                    value: "shipping",
-                    label: "Meus dados",
-                    badge: me.user.hasSubmittedProfile ? "OK" : "!",
-                  },
-                  {
-                    value: "chat",
-                    label: "Chat anônimo",
-                  },
-                ]}
-              />
+        ) : null}
 
-              {canDownloadBackup ? (
-                <Button variant="ghost" size="sm" onClick={() => void handleDownloadKeyBackup()}>
-                  <Download className="h-3.5 w-3.5" />
-                  Backup .pem
-                </Button>
-              ) : null}
-            </div>
+        {activeTab === "target" && me.phase === "drawn" ? <TargetView me={me} /> : null}
 
-            {tab === "home" ? (
-              <HomeOverview
-                me={me}
-                canDownloadBackup={canDownloadBackup}
-                onDownloadBackup={() => void handleDownloadKeyBackup()}
-                onStatusUpdated={() => void refreshState(true)}
-                onGoToTab={(nextTab) => setTab(nextTab)}
-              />
-            ) : null}
+        {activeTab === "shipping" && me.phase === "open" ? (
+          <ShippingForm
+            mode="draft"
+            recipientPublicKeyPem={me.user.publicKeyPem}
+            recipientFingerprint={me.user.publicKeyFingerprint}
+            alreadySubmitted={Boolean(me.user.draftEncryptedProfile)}
+            profileUpdatedAt={me.user.draftUpdatedAt}
+            draftEnvelope={me.user.draftEncryptedProfile}
+            keyMode={me.user.keyMode}
+            keyWrapSalt={me.user.keyWrapSalt}
+            encryptedPrivateKey={me.user.encryptedPrivateKey}
+            onSaved={() => void refreshState(true)}
+          />
+        ) : null}
 
-            {tab === "target" ? <TargetView me={me} /> : null}
+        {activeTab === "shipping" &&
+        me.phase === "drawn" &&
+        me.secretSantaPublicKeyPem &&
+        me.secretSantaKeyFingerprint ? (
+          <ShippingForm
+            mode="final"
+            recipientPublicKeyPem={me.secretSantaPublicKeyPem}
+            recipientFingerprint={me.secretSantaKeyFingerprint}
+            alreadySubmitted={me.user.hasSubmittedProfile}
+            profileUpdatedAt={me.user.profileUpdatedAt}
+            draftEnvelope={me.user.draftEncryptedProfile}
+            keyMode={me.user.keyMode}
+            keyWrapSalt={me.user.keyWrapSalt}
+            encryptedPrivateKey={me.user.encryptedPrivateKey}
+            onSaved={() => void refreshState(true)}
+          />
+        ) : null}
 
-            {tab === "shipping" &&
-            me.secretSantaPublicKeyPem &&
-            me.secretSantaKeyFingerprint ? (
-              <ShippingForm
-                recipientPublicKeyPem={me.secretSantaPublicKeyPem}
-                recipientFingerprint={me.secretSantaKeyFingerprint}
-                alreadySubmitted={me.user.hasSubmittedProfile}
-                profileUpdatedAt={me.user.profileUpdatedAt}
-                onSaved={() => void refreshState(true)}
-              />
-            ) : null}
+        {activeTab === "chat" && me.phase === "drawn" && me.target ? (
+          <AnonymousChat targetUsername={me.target.username} />
+        ) : null}
 
-            {tab === "chat" && me.target ? (
-              <AnonymousChat targetUsername={me.target.username} />
-            ) : null}
-          </div>
-        )}
+        {activeTab === "rules" ? <RulesTab revealAt={me.revealAt} /> : null}
       </main>
+
+      {showLiveDraw ? (
+        <LiveDrawOverlay
+          me={me}
+          autoSyncedDraft={autoSyncedDraft}
+          onDone={() => {
+            setShowLiveDraw(false);
+            setTab("target");
+          }}
+        />
+      ) : null}
 
       <AuditModal open={auditOpen} onClose={() => setAuditOpen(false)} buildMeta={buildMeta} />
     </div>

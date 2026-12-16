@@ -169,6 +169,28 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     });
     expect(pedroReg.status).toBe(201);
 
+    // 3b. Maria salva rascunho de endereco ANTES do sorteio cifrado com a PROPRIA chave publica dela
+    const mariaDraftPayload: ShippingProfilePayload = {
+      cep: "05410001",
+      rua: "Rua Rascunho Maria",
+      numero: "42",
+      semNumero: false,
+      complemento: "Casa",
+      bairro: "Pinheiros",
+      cidade: "São Paulo",
+      uf: "SP",
+      referencia: "Portão verde",
+      nomeCompleto: "Maria Sobrenome",
+      telefone: "11961234567",
+      tamanhoRoupa: "M",
+      tamanhoCalcado: "38",
+      observacaoEnvio: "Rascunho pré-sorteio",
+      updatedAt: new Date().toISOString(),
+    };
+    const mariaDraftEnv = await encryptForRecipient(mariaDraftPayload, maria.pair.publicKeyPem);
+    const saveDraftRes = await reqJson(app, mariaJar, "PUT", "/api/profile/draft", mariaDraftEnv);
+    expect(saveDraftRes.status).toBe(200);
+
     // 4. Admin login + overview (no spoilers!) + draw
     const adminLogin = await reqJson(app, adminJar, "POST", "/api/admin/login", {
       password: ADMIN_PASS,
@@ -180,16 +202,20 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     expect(overviewBefore.data.phase).toBe("open");
     expect(overviewBefore.data.participants.length).toBe(3);
 
-    // Admin configura timer de enfeite
-    const futureIso = "2026-12-25T21:00:00.000Z";
+    // Admin configura timer do sorteio e timer da revelacao
+    const futureDrawIso = "2026-12-20T20:30:00.000Z";
+    const futureRevealIso = "2026-12-25T21:00:00.000Z";
     const setTimer = await reqJson(app, adminJar, "PUT", "/api/admin/countdown", {
-      countdownAt: futureIso,
+      countdownAt: futureDrawIso,
+      revealAt: futureRevealIso,
     });
     expect(setTimer.status).toBe(200);
-    expect(setTimer.data.countdownAt).toBe(futureIso);
+    expect(setTimer.data.countdownAt).toBe(futureDrawIso);
+    expect(setTimer.data.revealAt).toBe(futureRevealIso);
 
     const statusWithTimer = await reqJson(app, mariaJar, "GET", "/api/status");
-    expect(statusWithTimer.data.countdownAt).toBe(futureIso);
+    expect(statusWithTimer.data.countdownAt).toBe(futureDrawIso);
+    expect(statusWithTimer.data.revealAt).toBe(futureRevealIso);
 
     const drawRes = await reqJson(app, adminJar, "POST", "/api/admin/draw");
     expect(drawRes.status).toBe(200);

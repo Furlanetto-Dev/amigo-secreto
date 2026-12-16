@@ -1,9 +1,21 @@
-import { type FormEvent, useRef, useState } from "react";
-import { CheckCircle2, ExternalLink, Lock, Search, ShieldCheck } from "lucide-react";
-import { encryptForRecipient } from "@/shared/crypto";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { CheckCircle2, ExternalLink, KeyRound, Lock, Search, ShieldCheck, Upload } from "lucide-react";
+import {
+  decryptEnvelope,
+  deriveClientSecrets,
+  encryptForRecipient,
+  exportKeyWrapKeyBase64,
+  importKeyWrapKeyBase64,
+  unwrapPrivateKeyPem,
+} from "@/shared/crypto";
 import { shippingProfileSchema } from "@/shared/schemas";
-import type { ShippingProfilePayload } from "@/shared/types";
-import { api, ApiError } from "@/web/lib/api";
+import type {
+  EncryptedEnvelope,
+  EncryptedPrivateKeyBlob,
+  KeyMode,
+  ShippingProfilePayload,
+} from "@/shared/types";
+import { api, ApiError, loadSessionWrapKey, saveSessionWrapKey } from "@/web/lib/api";
 import {
   Badge,
   Button,
@@ -97,16 +109,26 @@ async function fetchCepClientSide(digits: string): Promise<CepAddress | null> {
 }
 
 export function ShippingForm({
+  mode,
   recipientPublicKeyPem,
   recipientFingerprint,
   alreadySubmitted,
   profileUpdatedAt,
+  draftEnvelope,
+  keyMode,
+  keyWrapSalt,
+  encryptedPrivateKey,
   onSaved,
 }: {
+  mode: "draft" | "final";
   recipientPublicKeyPem: string;
   recipientFingerprint: string;
   alreadySubmitted: boolean;
   profileUpdatedAt: string | null;
+  draftEnvelope: EncryptedEnvelope | null;
+  keyMode: KeyMode;
+  keyWrapSalt: string;
+  encryptedPrivateKey: EncryptedPrivateKeyBlob | null;
   onSaved: () => void;
 }) {
   const [cep, setCep] = useState("");
@@ -124,16 +146,108 @@ export function ShippingForm({
   const [tamanhoCalcado, setTamanhoCalcado] = useState("");
   const [observacaoEnvio, setObservacaoEnvio] = useState("");
 
-  const [cepStatus, setCepStatus] = useState<
-    { state: "idle" | "loading" | "found" | "not_found"; text?: string }
-  >({ state: "idle" });
+  const [cepStatus, setCepStatus] = useState<{
+    state: "idle" | "loading" | "found" | "not_found";
+    text?: string;
+  }>({ state: "idle" });
   const lastFetchedCepRef = useRef<string>("");
   const numeroInputRef = useRef<HTMLInputElement | null>(null);
+  const prefilledFromDraftRef = useRef(false);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedJustNow, setSavedJustNow] = useState(false);
+
+  // Re-criptografia manual de rascunho salvo antes do sorteio (quando a chave nao esta em memoria)
+  const [reencryptPassword, setReencryptPassword] = useState("");
+  const [reencryptPem, setReencryptPem] = useState("");
+  const [reencryptBusy, setReencryptBusy] = useState(false);
+  const [reencryptError, setReencryptError] = useState<string | null>(null);
+
+  // Em modo draft (antes do sorteio), se o usuario ja salvou rascunho e a chave estiver destrancada, preenche os campos para facilitar edicao
+  useEffect(() => {
+    if (
+      prefilledFromDraftRef.current ||
+      !draftEnvelope ||
+      keyMode !== "managed" ||
+      !encryptedPrivateKey
+    ) {
+      return;
+    }
+    const wrapB64 = loadSessionWrapKey();
+    if (!wrapB64) return;
+
+    let cancelled = false;
+    async function prefill() {
+      try {
+        const wrapKey = await importKeyWrapKeyBase64(wrapB64!);
+        const privPem = await unwrapPrivateKeyPem(encryptedPrivateKey!, wrapKey);
+        const data = await decryptEnvelope<ShippingProfilePayload>(draftEnvelope!, privPem);
+        if (cancelled) return;
+        prefilledFromDraftRef.current = true;
+        setCep(formatCep(data.cep));
+        lastFetchedCepRef.current = data.cep.replace(/\D/g, "");
+        setRua(data.rua);
+        setNumero(data.semNumero ? "" : data.numero);
+        setSemNumero(data.semNumero);
+        setComplemento(data.complemento);
+        setBairro(data.bairro);
+        setCidade(data.cidade);
+        setUf(data.uf);
+        setReferencia(data.referencia);
+        setNomeCompleto(data.nomeCompleto);
+        setTelefone(formatPhone(data.telefone));
+        setTamanhoRoupa(data.tamanhoRoupa);
+        setTamanhoCalcado(data.tamanhoCalcado);
+        setObservacaoEnvio(data.observacaoEnvio);
+      } catch {
+        // ignora se nao conseguir abrir o rascunho
+      }
+    }
+    void prefill();
+    return () => {
+      cancelled = true;
+    };
+  }, [draftEnvelope, encryptedPrivateKey, keyMode]);
+
+  async function handleReencryptDraft(e: FormEvent) {
+    e.preventDefault();
+    if (!draftEnvelope) return;
+    setReencryptBusy(true);
+    setReencryptError(null);
+    try {
+      let privPem: string;
+      if (keyMode === "managed") {
+        if (!encryptedPrivateKey) throw new Error("Chave privada cifrada indisponível.");
+        const secrets = await deriveClientSecrets(reencryptPassword, "unused", keyWrapSalt);
+        privPem = await unwrapPrivateKeyPem(encryptedPrivateKey, secrets.keyWrapKey);
+        const b64 = await exportKeyWrapKeyBase64(secrets.keyWrapKey);
+        saveSessionWrapKey(b64);
+      } else {
+        privPem = reencryptPem;
+      }
+
+      const payload = await decryptEnvelope<ShippingProfilePayload>(draftEnvelope, privPem);
+      const finalEnvelope = await encryptForRecipient(
+        { ...payload, updatedAt: new Date().toISOString() },
+        recipientPublicKeyPem,
+      );
+      await api.saveEncryptedProfile(finalEnvelope);
+      setReencryptPassword("");
+      setReencryptPem("");
+      setSavedJustNow(true);
+      onSaved();
+    } catch {
+      setReencryptError(
+        keyMode === "managed"
+          ? "Senha incorreta para destrancar seu rascunho."
+          : "Chave privada PEM inválida para abrir seu rascunho.",
+      );
+    } finally {
+      setReencryptBusy(false);
+    }
+  }
 
   async function lookupCep(rawCep: string, force = false) {
     const digits = rawCep.replace(/\D/g, "");
@@ -146,7 +260,6 @@ export function ShippingForm({
     setCepStatus({ state: "loading", text: "Buscando endereço pelo CEP..." });
 
     const result = await fetchCepClientSide(digits);
-    // Garante que o usuario ainda esta com o mesmo CEP digitado
     if (lastFetchedCepRef.current !== digits) return;
 
     if (!result) {
@@ -211,7 +324,11 @@ export function ShippingForm({
         updatedAt: new Date().toISOString(),
       };
       const envelope = await encryptForRecipient(payload, recipientPublicKeyPem);
-      await api.saveEncryptedProfile(envelope);
+      if (mode === "draft") {
+        await api.saveDraftProfile(envelope);
+      } else {
+        await api.saveEncryptedProfile(envelope);
+      }
       setSavedJustNow(true);
       onSaved();
     } catch (err) {
@@ -221,6 +338,9 @@ export function ShippingForm({
     }
   }
 
+  const showPendingDraftForward =
+    mode === "final" && Boolean(draftEnvelope) && !alreadySubmitted;
+
   return (
     <div className="space-y-4 animate-fade-in">
       <div className={`${cardClass} flex flex-wrap items-center justify-between gap-3 px-5 py-4`}>
@@ -228,32 +348,123 @@ export function ShippingForm({
           <Lock className="h-4 w-4 text-ok" />
           <div className="text-[13px]">
             <p className="font-medium text-ink">
-              Criptografado no seu navegador para quem tirou você
+              {mode === "draft"
+                ? "Pré-cadastro criptografado com a sua própria chave pública"
+                : "Criptografado no seu navegador para quem tirou você"}
             </p>
             <p className="text-soft">
-              Chave pública anônima:{" "}
-              <span className="font-mono text-ink">{recipientFingerprint}</span>
+              {mode === "draft"
+                ? "O servidor nunca vê seu endereço. Após o sorteio, seu navegador re-criptografa automaticamente para quem te tirou."
+                : "Chave pública anônima: "}
+              {mode === "final" ? (
+                <span className="font-mono text-ink">{recipientFingerprint}</span>
+              ) : null}
             </p>
           </div>
         </div>
         {alreadySubmitted ? (
           <Badge tone="ok">
             <CheckCircle2 className="h-3 w-3" />
-            Dados enviados
+            {mode === "draft" ? "Rascunho salvo" : "Dados enviados"}
           </Badge>
         ) : (
           <Badge tone="warn">Pendente</Badge>
         )}
       </div>
 
+      {showPendingDraftForward ? (
+        <form
+          onSubmit={handleReencryptDraft}
+          className={`${cardClass} space-y-4 border-ok/35 bg-ok/5 p-5`}
+        >
+          <div className="flex items-center gap-2 text-ink">
+            <KeyRound className="h-4 w-4 text-ok" />
+            <h3 className="text-[15px] font-semibold">
+              Você já preencheu seus dados antes do sorteio
+            </h3>
+          </div>
+          <p className="text-[13px] text-soft">
+            {keyMode === "managed"
+              ? "Digite sua senha de login para o navegador abrir seu rascunho localmente e re-criptografar direto para quem te tirou, sem precisar preencher tudo de novo."
+              : "Cole ou carregue sua chave privada PEM localmente para abrir seu rascunho e re-criptografar para quem te tirou."}
+          </p>
+
+          {keyMode === "managed" ? (
+            <Field label="Sua senha de login" error={reencryptError ?? undefined}>
+              <input
+                type="password"
+                value={reencryptPassword}
+                onChange={(e) => setReencryptPassword(e.target.value)}
+                placeholder="Sua senha"
+                required
+                className={inputClass}
+              />
+            </Field>
+          ) : (
+            <Field
+              label="Sua chave privada PEM"
+              error={reencryptError ?? undefined}
+              right={
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-soft hover:text-ink">
+                  <Upload className="h-3 w-3" />
+                  Carregar .pem
+                  <input
+                    type="file"
+                    accept=".pem,.key,.txt"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (file) setReencryptPem(await file.text());
+                    }}
+                  />
+                </label>
+              }
+            >
+              <textarea
+                rows={4}
+                value={reencryptPem}
+                onChange={(e) => setReencryptPem(e.target.value)}
+                placeholder={"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"}
+                required
+                className={`${textareaClass} font-mono text-[11px]`}
+              />
+            </Field>
+          )}
+
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={
+              reencryptBusy ||
+              (keyMode === "managed" ? !reencryptPassword : !reencryptPem.trim())
+            }
+          >
+            {reencryptBusy
+              ? "Re-criptografando..."
+              : "Confirmar e enviar meu rascunho agora"}
+          </Button>
+        </form>
+      ) : null}
+
       {alreadySubmitted ? (
         <div className="rounded-xl border border-line bg-surface/60 px-4 py-3 text-[13px] text-soft">
-          Seus dados já foram salvos criptografados
-          {profileUpdatedAt
-            ? ` em ${new Date(profileUpdatedAt).toLocaleString("pt-BR")}`
-            : ""}
-          . Por segurança, nem você nem o servidor conseguem reler o pacote salvo. Para corrigir
-          algum campo, basta preencher novamente e salvar por cima.
+          {mode === "draft" ? (
+            <>
+              Rascunho criptografado salvo
+              {profileUpdatedAt
+                ? ` em ${new Date(profileUpdatedAt).toLocaleString("pt-BR")}`
+                : ""}
+              . Você pode editar e salvar novamente quando quiser antes do sorteio.
+            </>
+          ) : (
+            <>
+              Seus dados já foram salvos criptografados para quem te tirou
+              {profileUpdatedAt
+                ? ` em ${new Date(profileUpdatedAt).toLocaleString("pt-BR")}`
+                : ""}
+              . Para corrigir algum campo, basta preencher novamente e salvar por cima.
+            </>
+          )}
         </div>
       ) : null}
 
@@ -519,7 +730,9 @@ export function ShippingForm({
         {savedJustNow ? (
           <div className="flex items-center gap-2 rounded-md border border-ok/30 bg-ok/10 px-3.5 py-2.5 text-[13px] text-ok">
             <ShieldCheck className="h-4 w-4 shrink-0" />
-            Dados criptografados com sucesso e salvos no banco.
+            {mode === "draft"
+              ? "Rascunho criptografado salvo! Após o sorteio, será entregue ao seu amigo secreto."
+              : "Dados criptografados com sucesso e salvos para quem tirou você."}
           </div>
         ) : null}
 
@@ -527,9 +740,13 @@ export function ShippingForm({
           <Button type="submit" variant="primary" size="lg" disabled={saving}>
             {saving
               ? "Criptografando e salvando..."
-              : alreadySubmitted
-                ? "Atualizar dados criptografados"
-                : "Criptografar e salvar"}
+              : mode === "draft"
+                ? alreadySubmitted
+                  ? "Atualizar rascunho criptografado"
+                  : "Salvar rascunho criptografado"
+                : alreadySubmitted
+                  ? "Atualizar dados criptografados"
+                  : "Criptografar e salvar"}
           </Button>
         </div>
       </form>

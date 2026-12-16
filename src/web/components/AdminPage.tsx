@@ -21,6 +21,8 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
   const [drawnAt, setDrawnAt] = useState<string | null>(null);
   const [countdownAt, setCountdownAt] = useState<string | null>(null);
   const [countdownInput, setCountdownInput] = useState("");
+  const [revealAt, setRevealAt] = useState<string | null>(null);
+  const [revealInput, setRevealInput] = useState("");
   const [participants, setParticipants] = useState<PublicParticipant[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -35,6 +37,8 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
       setDrawnAt(data.drawnAt);
       setCountdownAt(data.countdownAt);
       setCountdownInput(isoToLocalDateTimeInput(data.countdownAt));
+      setRevealAt(data.revealAt);
+      setRevealInput(isoToLocalDateTimeInput(data.revealAt));
       setParticipants(data.participants);
       setAuthed(true);
       setError(null);
@@ -128,9 +132,9 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
     setError(null);
     setNotice(null);
     try {
-      const res = await api.adminSetCountdown(dt.toISOString());
+      const res = await api.adminSetTimers({ countdownAt: dt.toISOString() });
       setCountdownAt(res.countdownAt);
-      setNotice("Timer atualizado.");
+      setNotice("Timer do sorteio atualizado.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Erro ao salvar timer.");
     } finally {
@@ -143,10 +147,48 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
     setError(null);
     setNotice(null);
     try {
-      await api.adminSetCountdown(null);
+      await api.adminSetTimers({ countdownAt: null });
       setCountdownAt(null);
       setCountdownInput("");
-      setNotice("Timer removido.");
+      setNotice("Timer do sorteio removido.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao remover timer.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveReveal(e: FormEvent) {
+    e.preventDefault();
+    if (!revealInput) return;
+    const dt = new Date(revealInput);
+    if (!Number.isFinite(dt.getTime())) {
+      setError("Data/hora inválida.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminSetTimers({ revealAt: dt.toISOString() });
+      setRevealAt(res.revealAt);
+      setNotice("Timer do dia do amigo secreto atualizado.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao salvar timer.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleClearReveal() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.adminSetTimers({ revealAt: null });
+      setRevealAt(null);
+      setRevealInput("");
+      setNotice("Timer do dia do amigo secreto removido.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Erro ao remover timer.");
     } finally {
@@ -300,50 +342,111 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
           </form>
         ) : null}
 
-        <form onSubmit={handleSaveCountdown} className={`${cardClass} space-y-4 p-6`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 type-label text-soft">
-              <Clock className="h-3.5 w-3.5 text-secreto" />
-              Timer até o amigo secreto (enfeite)
-            </span>
-            {countdownAt ? <Badge tone="ok">Ativo</Badge> : <Badge>Desativado</Badge>}
-          </div>
-
-          <p className="text-[13px] text-soft">
-            Mostra a contagem regressiva para os participantes. Nada acontece automaticamente
-            quando o tempo zera; o sorteio só roda quando você clicar no botão acima.
-          </p>
-
-          <div className="flex flex-wrap items-end gap-2.5">
-            <div className="min-w-[230px] flex-1">
-              <Field label="Data e hora alvo (seu fuso local)">
-                <input
-                  type="datetime-local"
-                  value={countdownInput}
-                  onChange={(e) => setCountdownInput(e.target.value)}
-                  className={`${inputClass} font-mono text-[13px]`}
-                />
-              </Field>
+        <div className="grid gap-4 md:grid-cols-2">
+          <form onSubmit={handleSaveCountdown} className={`${cardClass} space-y-4 p-5`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 type-label text-soft">
+                <Clock className="h-3.5 w-3.5 text-secreto" />
+                Timer 1 · Até o sorteio
+              </span>
+              {phase === "drawn" ? (
+                <Badge>Oculto (já sorteado)</Badge>
+              ) : countdownAt ? (
+                <Badge tone="ok">Ativo</Badge>
+              ) : (
+                <Badge>Desativado</Badge>
+              )}
             </div>
-            <Button type="submit" variant="secondary" disabled={busy || !countdownInput}>
-              Salvar timer
-            </Button>
-            {countdownAt ? (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => void handleClearCountdown()}
-              >
-                Remover
-              </Button>
-            ) : null}
-          </div>
 
-          {countdownAt ? (
-            <CountdownBanner countdownAt={countdownAt} phase={phase} compact />
-          ) : null}
-        </form>
+            <p className="text-[12px] text-soft">
+              Aparece antes do sorteio e some automaticamente quando o sorteio roda. Apenas visual.
+            </p>
+
+            <Field label="Data e hora do sorteio">
+              <input
+                type="datetime-local"
+                value={countdownInput}
+                onChange={(e) => setCountdownInput(e.target.value)}
+                className={`${inputClass} font-mono text-[13px]`}
+              />
+            </Field>
+
+            <div className="flex gap-2">
+              <Button type="submit" variant="secondary" size="sm" disabled={busy || !countdownInput}>
+                Salvar
+              </Button>
+              {countdownAt ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleClearCountdown()}
+                >
+                  Remover
+                </Button>
+              ) : null}
+            </div>
+
+            {countdownAt && phase === "open" ? (
+              <CountdownBanner
+                targetDate={countdownAt}
+                title="Até o sorteio"
+                finishedText="Aguardando sorteio"
+                compact
+              />
+            ) : null}
+          </form>
+
+          <form onSubmit={handleSaveReveal} className={`${cardClass} space-y-4 p-5`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 type-label text-soft">
+                <Clock className="h-3.5 w-3.5 text-secreto" />
+                Timer 2 · Dia do amigo secreto
+              </span>
+              {revealAt ? <Badge tone="ok">Ativo</Badge> : <Badge>Desativado</Badge>}
+            </div>
+
+            <p className="text-[12px] text-soft">
+              Aparece na página inicial após o sorteio e na aba de Regras. Editável a qualquer hora.
+            </p>
+
+            <Field label="Data e hora da revelação">
+              <input
+                type="datetime-local"
+                value={revealInput}
+                onChange={(e) => setRevealInput(e.target.value)}
+                className={`${inputClass} font-mono text-[13px]`}
+              />
+            </Field>
+
+            <div className="flex gap-2">
+              <Button type="submit" variant="secondary" size="sm" disabled={busy || !revealInput}>
+                Salvar
+              </Button>
+              {revealAt ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleClearReveal()}
+                >
+                  Remover
+                </Button>
+              ) : null}
+            </div>
+
+            {revealAt ? (
+              <CountdownBanner
+                targetDate={revealAt}
+                title="Dia do amigo secreto"
+                finishedText="Chegou o dia!"
+                compact
+              />
+            ) : null}
+          </form>
+        </div>
 
         <div className={`${cardClass} overflow-hidden`}>
           <div className="flex items-center justify-between border-b border-line px-5 py-3.5">

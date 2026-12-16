@@ -36,7 +36,7 @@ export function HomeOverview({
   canDownloadBackup: boolean;
   onDownloadBackup: () => void;
   onStatusUpdated: () => void;
-  onGoToTab?: (tab: "target" | "shipping" | "chat") => void;
+  onGoToTab: (tab: "target" | "shipping" | "chat" | "rules") => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,13 +57,26 @@ export function HomeOverview({
     }
   }
 
+  const draftCount = me.participants.filter((p) => p.hasDraftProfile).length;
   const submittedCount = me.participants.filter((p) => p.hasSubmittedProfile).length;
   const sentCount = me.participants.filter((p) => p.giftSentStatus === "sent").length;
   const receivedCount = me.participants.filter((p) => p.giftReceived).length;
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <CountdownBanner countdownAt={me.countdownAt} phase={me.phase} />
+      {me.phase === "open" ? (
+        <CountdownBanner
+          targetDate={me.countdownAt}
+          title="Contagem regressiva até o sorteio"
+          finishedText="Chegou a hora · aguardando o organizador iniciar o sorteio."
+        />
+      ) : (
+        <CountdownBanner
+          targetDate={me.revealAt}
+          title="Contagem regressiva para o dia do amigo secreto"
+          finishedText="Chegou o dia do amigo secreto!"
+        />
+      )}
 
       {me.phase === "open" ? (
         <div className={`${cardClass} space-y-4 p-6`}>
@@ -72,16 +85,27 @@ export function HomeOverview({
               <Badge tone="warn">Fase 1 · Aguardando sorteio</Badge>
               <h1 className="type-heading text-ink">Sua chave está pronta</h1>
               <p className="max-w-xl text-[14px] text-soft">
-                Assim que todo mundo criar conta e o sorteio rodar, você vai revelar quem tirou,
-                preencher seu endereço criptografado e acompanhar o status dos presentes aqui.
+                Deixe esta página aberta na hora do sorteio para acompanhar a revelação ao vivo.
+                Você já pode pré-cadastrar seu endereço criptografado agora para economizar tempo.
               </p>
             </div>
-            {canDownloadBackup ? (
-              <Button variant="secondary" size="sm" onClick={onDownloadBackup}>
-                <Download className="h-3.5 w-3.5" />
-                Backup da chave (.pem)
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant={me.user.draftEncryptedProfile ? "secondary" : "primary"}
+                size="sm"
+                onClick={() => onGoToTab("shipping")}
+              >
+                {me.user.draftEncryptedProfile
+                  ? "Editar meu endereço"
+                  : "Pré-cadastrar endereço"}
               </Button>
-            ) : null}
+              {canDownloadBackup ? (
+                <Button variant="ghost" size="sm" onClick={onDownloadBackup}>
+                  <Download className="h-3.5 w-3.5" />
+                  Backup .pem
+                </Button>
+              ) : null}
+            </div>
           </div>
 
           <div className="rounded-lg border border-line bg-surface/60 px-4 py-3 font-mono text-[12px] text-soft">
@@ -103,26 +127,18 @@ export function HomeOverview({
               </p>
             </div>
 
-            {onGoToTab ? (
-              <div className="flex flex-wrap gap-2">
-                {!me.user.hasSubmittedProfile ? (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => onGoToTab("shipping")}
-                  >
-                    Preencher meu endereço
-                  </Button>
-                ) : null}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => onGoToTab("target")}
-                >
-                  Ver quem eu tirei
+            <div className="flex flex-wrap gap-2">
+              {!me.user.hasSubmittedProfile ? (
+                <Button variant="primary" size="sm" onClick={() => onGoToTab("shipping")}>
+                  {me.user.draftEncryptedProfile
+                    ? "Confirmar meu rascunho"
+                    : "Preencher meu endereço"}
                 </Button>
-              </div>
-            ) : null}
+              ) : null}
+              <Button variant="secondary" size="sm" onClick={() => onGoToTab("target")}>
+                Ver quem eu tirei
+              </Button>
+            </div>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
@@ -161,7 +177,7 @@ export function HomeOverview({
                   Presente que eu vou receber
                 </span>
                 <p className="text-[13px] text-soft">
-                  Marque quando o pacote do seu amigo secreto chegar aí.
+                  Marque quando o pacote do seu amigo secreto chegar aí (lembre de abrir só no dia!).
                 </p>
               </div>
               <button
@@ -199,7 +215,7 @@ export function HomeOverview({
           </span>
           <span className="font-mono text-[11px] text-soft">
             {me.phase === "open"
-              ? `${me.participants.length} ${me.participants.length === 1 ? "pessoa" : "pessoas"}`
+              ? `${me.participants.length} cadastrados · ${draftCount}/${me.participants.length} pré-endereços`
               : `${submittedCount}/${me.participants.length} endereços · ${sentCount} enviados · ${receivedCount} recebidos`}
           </span>
         </div>
@@ -225,9 +241,14 @@ export function HomeOverview({
                 </div>
 
                 {me.phase === "open" ? (
-                  <span className="font-mono text-[11px] text-soft">
-                    {p.publicKeyFingerprint}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={p.hasDraftProfile ? "ok" : "neutral"}>
+                      {p.hasDraftProfile ? "Endereço pré-salvo" : "Sem endereço"}
+                    </Badge>
+                    <span className="hidden font-mono text-[11px] text-soft sm:inline">
+                      {p.publicKeyFingerprint}
+                    </span>
+                  </div>
                 ) : (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge tone={p.hasSubmittedProfile ? "neutral" : "warn"}>

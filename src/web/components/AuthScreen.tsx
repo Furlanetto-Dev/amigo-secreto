@@ -28,10 +28,12 @@ openssl pkey -in privada.pem -pubout -out publica.pem`;
 export function AuthScreen({
   phase,
   countdownAt,
+  revealAt,
   onAuthenticated,
 }: {
   phase: EventPhase;
   countdownAt: string | null;
+  revealAt: string | null;
   onAuthenticated: () => void;
 }) {
   const [tab, setTab] = useState<"login" | "register">(phase === "open" ? "register" : "login");
@@ -172,7 +174,21 @@ export function AuthScreen({
             </p>
           </div>
 
-          <CountdownBanner countdownAt={countdownAt} phase={phase} compact />
+          {phase === "open" ? (
+            <CountdownBanner
+              targetDate={countdownAt}
+              title="Até o sorteio"
+              finishedText="Aguardando o sorteio"
+              compact
+            />
+          ) : (
+            <CountdownBanner
+              targetDate={revealAt}
+              title="Dia do amigo secreto"
+              finishedText="Chegou o dia!"
+              compact
+            />
+          )}
 
           <div className={`${cardClass} space-y-5 p-6`}>
             {phase === "open" ? (

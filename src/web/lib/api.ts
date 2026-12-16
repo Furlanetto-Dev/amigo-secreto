@@ -71,6 +71,7 @@ export const api = {
       authenticated: boolean;
       phase: EventPhase;
       countdownAt: string | null;
+      revealAt: string | null;
       participantCount?: number;
     }>("/api/status"),
 
@@ -118,6 +119,12 @@ export const api = {
 
   getMe: () => request<MeResponse>("/api/me"),
 
+  saveDraftProfile: (envelope: EncryptedEnvelope) =>
+    request<{ ok: true; draftUpdatedAt: string }>("/api/profile/draft", {
+      method: "PUT",
+      body: JSON.stringify(envelope),
+    }),
+
   saveEncryptedProfile: (envelope: EncryptedEnvelope) =>
     request<{ ok: true; profileUpdatedAt: string }>("/api/profile/encrypted", {
       method: "PUT",
@@ -155,14 +162,18 @@ export const api = {
       phase: EventPhase;
       drawnAt: string | null;
       countdownAt: string | null;
+      revealAt: string | null;
       participants: PublicParticipant[];
     }>("/api/admin/overview"),
 
-  adminSetCountdown: (countdownAt: string | null) =>
-    request<{ ok: true; countdownAt: string | null }>("/api/admin/countdown", {
-      method: "PUT",
-      body: JSON.stringify({ countdownAt }),
-    }),
+  adminSetTimers: (body: { countdownAt?: string | null; revealAt?: string | null }) =>
+    request<{ ok: true; countdownAt: string | null; revealAt: string | null }>(
+      "/api/admin/countdown",
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+      },
+    ),
 
   adminDeleteParticipant: (id: string) =>
     request<{ ok: true }>(`/api/admin/participants/${id}`, {

@@ -85,6 +85,7 @@ async function listPublicParticipants(db: AppDb): Promise<PublicParticipant[]> {
       username: users.username,
       keyMode: users.keyMode,
       publicKeyFingerprint: users.publicKeyFingerprint,
+      draftEncryptedProfile: users.draftEncryptedProfile,
       encryptedProfile: users.encryptedProfile,
       giftSentStatus: users.giftSentStatus,
       giftReceived: users.giftReceived,
@@ -98,6 +99,7 @@ async function listPublicParticipants(db: AppDb): Promise<PublicParticipant[]> {
     username: r.username,
     keyMode: r.keyMode,
     publicKeyFingerprint: r.publicKeyFingerprint,
+    hasDraftProfile: r.draftEncryptedProfile !== null,
     hasSubmittedProfile: r.encryptedProfile !== null,
     giftSentStatus: r.giftSentStatus,
     giftReceived: r.giftReceived,
@@ -144,6 +146,7 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
         authenticated: false,
         phase: state.phase,
         countdownAt: state.countdownAt?.toISOString() ?? null,
+        revealAt: state.revealAt?.toISOString() ?? null,
       });
     }
 
@@ -156,6 +159,7 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
       authenticated: Boolean(userSession?.userId),
       phase: state.phase,
       countdownAt: state.countdownAt?.toISOString() ?? null,
+      revealAt: state.revealAt?.toISOString() ?? null,
       participantCount: countRow?.count ?? 0,
     });
   });
@@ -429,6 +433,8 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
         publicKeyFingerprint: currentUser.publicKeyFingerprint,
         keyWrapSalt: currentUser.keyWrapSalt,
         encryptedPrivateKey: currentUser.encryptedPrivateKey,
+        draftEncryptedProfile: currentUser.draftEncryptedProfile,
+        draftUpdatedAt: currentUser.draftUpdatedAt?.toISOString() ?? null,
         hasSubmittedProfile: currentUser.encryptedProfile !== null,
         profileUpdatedAt: currentUser.profileUpdatedAt?.toISOString() ?? null,
         giftSentStatus: currentUser.giftSentStatus,
@@ -437,6 +443,7 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
       phase: state.phase,
       drawnAt: state.drawnAt?.toISOString() ?? null,
       countdownAt: state.countdownAt?.toISOString() ?? null,
+      revealAt: state.revealAt?.toISOString() ?? null,
       participants,
       target,
       secretSantaPublicKeyPem,
@@ -478,6 +485,36 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
       giftSentStatus: nextSent,
       giftReceived: nextReceived,
     });
+  });
+
+  // Salvar rascunho de endereço antes do sorteio (cifrado com a PRÓPRIA chave pública do usuário)
+  app.put("/api/profile/draft", async (c) => {
+    const auth = await requireUser(c);
+    if (auth.error || !auth.user) return auth.error!;
+
+    const raw = await c.req.json().catch(() => null);
+    const parsed = encryptedEnvelopeSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Pacote criptografado de rascunho inválido." }, 400);
+    }
+
+    if (parsed.data.recipientFingerprint !== auth.user.publicKeyFingerprint) {
+      return c.json(
+        { error: "O rascunho deve ser criptografado com a sua própria chave pública." },
+        400,
+      );
+    }
+
+    const now = new Date();
+    await db
+      .update(users)
+      .set({
+        draftEncryptedProfile: parsed.data,
+        draftUpdatedAt: now,
+      })
+      .where(eq(users.id, auth.user.id));
+
+    return c.json({ ok: true, draftUpdatedAt: now.toISOString() });
   });
 
   // Salvar/sobrescrever o pacote criptografado de endereço + tamanhos do usuário logado
@@ -668,6 +705,7 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
       phase: state.phase,
       drawnAt: state.drawnAt?.toISOString() ?? null,
       countdownAt: state.countdownAt?.toISOString() ?? null,
+      revealAt: state.revealAt?.toISOString() ?? null,
       participants,
     });
   });
@@ -681,14 +719,35 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
     if (!parsed.success) {
       return c.json({ error: parsed.error.issues[0]?.message ?? "Data inválida." }, 400);
     }
-    const nextDate = parsed.data.countdownAt ? new Date(parsed.data.countdownAt) : null;
-    await getEventStateRow(db);
+
+    const current = await getEventStateRow(db);
+    const nextCountdown =
+      parsed.data.countdownAt !== undefined
+        ? parsed.data.countdownAt
+          ? new Date(parsed.data.countdownAt)
+          : null
+        : current.countdownAt;
+    const nextReveal =
+      parsed.data.revealAt !== undefined
+        ? parsed.data.revealAt
+          ? new Date(parsed.data.revealAt)
+          : null
+        : current.revealAt;
+
     await db
       .update(eventState)
-      .set({ countdownAt: nextDate, updatedAt: new Date() })
+      .set({
+        countdownAt: nextCountdown,
+        revealAt: nextReveal,
+        updatedAt: new Date(),
+      })
       .where(eq(eventState.id, 1));
 
-    return c.json({ ok: true, countdownAt: nextDate?.toISOString() ?? null });
+    return c.json({
+      ok: true,
+      countdownAt: nextCountdown?.toISOString() ?? null,
+      revealAt: nextReveal?.toISOString() ?? null,
+    });
   });
 
   app.delete("/api/admin/participants/:id", async (c) => {

@@ -87,7 +87,13 @@ export const adminCountdownSchema = z.object({
   countdownAt: z
     .string()
     .datetime({ offset: true, message: "Data/hora inválida." })
-    .nullable(),
+    .nullable()
+    .optional(),
+  revealAt: z
+    .string()
+    .datetime({ offset: true, message: "Data/hora inválida." })
+    .nullable()
+    .optional(),
 });
 
 export const giftStatusBodySchema = z.object({

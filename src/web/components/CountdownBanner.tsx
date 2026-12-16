@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Clock } from "lucide-react";
-import type { EventPhase } from "@/shared/types";
 import { cardClass } from "@/web/components/ui";
 
 function computeRemaining(targetMs: number, nowMs: number) {
@@ -18,24 +17,26 @@ function pad2(n: number): string {
 }
 
 export function CountdownBanner({
-  countdownAt,
-  phase,
+  targetDate,
+  title,
+  finishedText,
   compact = false,
 }: {
-  countdownAt: string | null;
-  phase: EventPhase;
+  targetDate: string | null;
+  title: string;
+  finishedText: string;
   compact?: boolean;
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!countdownAt) return;
+    if (!targetDate) return;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [countdownAt]);
+  }, [targetDate]);
 
-  if (!countdownAt) return null;
-  const targetMs = new Date(countdownAt).getTime();
+  if (!targetDate) return null;
+  const targetMs = new Date(targetDate).getTime();
   if (!Number.isFinite(targetMs)) return null;
 
   const { diff, days, hours, minutes, seconds } = computeRemaining(targetMs, nowMs);
@@ -53,13 +54,11 @@ export function CountdownBanner({
       <div className={`${cardClass} flex flex-wrap items-center justify-between gap-3 px-4 py-3`}>
         <div className="flex items-center gap-2 text-[13px] text-soft">
           <Clock className="h-3.5 w-3.5 text-secreto" />
-          <span>Tempo até o amigo secreto</span>
+          <span>{title}</span>
         </div>
         <div className="font-mono text-[14px] text-ink tabular-nums">
           {finished
-            ? phase === "open"
-              ? "00d 00h 00m 00s · aguardando sorteio"
-              : "Chegou o dia!"
+            ? finishedText
             : `${pad2(days)}d ${pad2(hours)}h ${pad2(minutes)}m ${pad2(seconds)}s`}
         </div>
       </div>
@@ -78,7 +77,7 @@ export function CountdownBanner({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 type-label text-soft">
           <Clock className="h-3.5 w-3.5 text-secreto" />
-          Contagem regressiva para o amigo secreto
+          {title}
         </span>
         <span className="font-mono text-[11px] text-soft">{formattedTarget}</span>
       </div>
@@ -98,11 +97,7 @@ export function CountdownBanner({
       </div>
 
       {finished ? (
-        <p className="text-center font-mono text-[12px] text-ok">
-          {phase === "open"
-            ? "Chegou a hora · aguardando o organizador iniciar o sorteio."
-            : "Chegou o dia do amigo secreto!"}
-        </p>
+        <p className="text-center font-mono text-[12px] text-ok">{finishedText}</p>
       ) : null}
     </div>
   );
