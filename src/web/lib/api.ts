@@ -5,6 +5,7 @@ import type {
   EncryptedEnvelope,
   EncryptedPrivateKeyBlob,
   EventPhase,
+  GiftSentStatus,
   KeyMode,
   MeResponse,
   PublicParticipant,
@@ -69,6 +70,7 @@ export const api = {
       gateUnlocked: boolean;
       authenticated: boolean;
       phase: EventPhase;
+      countdownAt: string | null;
       participantCount?: number;
     }>("/api/status"),
 
@@ -122,6 +124,12 @@ export const api = {
       body: JSON.stringify(envelope),
     }),
 
+  updateGiftStatus: (body: { giftSentStatus?: GiftSentStatus; giftReceived?: boolean }) =>
+    request<{ ok: true; giftSentStatus: GiftSentStatus; giftReceived: boolean }>("/api/me/status", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
   getChat: (channel: ChatChannel) =>
     request<{ messages: ChatMessageDto[] }>(`/api/chat/${channel}`),
 
@@ -146,8 +154,15 @@ export const api = {
     request<{
       phase: EventPhase;
       drawnAt: string | null;
+      countdownAt: string | null;
       participants: PublicParticipant[];
     }>("/api/admin/overview"),
+
+  adminSetCountdown: (countdownAt: string | null) =>
+    request<{ ok: true; countdownAt: string | null }>("/api/admin/countdown", {
+      method: "PUT",
+      body: JSON.stringify({ countdownAt }),
+    }),
 
   adminDeleteParticipant: (id: string) =>
     request<{ ok: true }>(`/api/admin/participants/${id}`, {

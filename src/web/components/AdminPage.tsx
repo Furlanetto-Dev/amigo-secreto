@@ -1,8 +1,17 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { ArrowLeft, LogOut, RotateCcw, Shuffle, Trash2 } from "lucide-react";
+import { ArrowLeft, Clock, LogOut, RotateCcw, Shuffle, Trash2 } from "lucide-react";
 import type { EventPhase, PublicParticipant } from "@/shared/types";
+import { CountdownBanner } from "@/web/components/CountdownBanner";
 import { api, ApiError } from "@/web/lib/api";
 import { Avatar, Badge, Button, cardClass, Field, inputClass, Logo } from "@/web/components/ui";
+
+function isoToLocalDateTimeInput(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export function AdminPage({ onBack }: { onBack: () => void }) {
   const [authed, setAuthed] = useState(false);
@@ -10,6 +19,8 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
   const [password, setPassword] = useState("");
   const [phase, setPhase] = useState<EventPhase>("open");
   const [drawnAt, setDrawnAt] = useState<string | null>(null);
+  const [countdownAt, setCountdownAt] = useState<string | null>(null);
+  const [countdownInput, setCountdownInput] = useState("");
   const [participants, setParticipants] = useState<PublicParticipant[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -22,6 +33,8 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
       const data = await api.adminOverview();
       setPhase(data.phase);
       setDrawnAt(data.drawnAt);
+      setCountdownAt(data.countdownAt);
+      setCountdownInput(isoToLocalDateTimeInput(data.countdownAt));
       setParticipants(data.participants);
       setAuthed(true);
       setError(null);
@@ -98,6 +111,44 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
       await loadOverview();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Erro ao resetar.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveCountdown(e: FormEvent) {
+    e.preventDefault();
+    if (!countdownInput) return;
+    const dt = new Date(countdownInput);
+    if (!Number.isFinite(dt.getTime())) {
+      setError("Data/hora inválida.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminSetCountdown(dt.toISOString());
+      setCountdownAt(res.countdownAt);
+      setNotice("Timer atualizado.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao salvar timer.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleClearCountdown() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.adminSetCountdown(null);
+      setCountdownAt(null);
+      setCountdownInput("");
+      setNotice("Timer removido.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao remover timer.");
     } finally {
       setBusy(false);
     }
@@ -248,6 +299,51 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
             </div>
           </form>
         ) : null}
+
+        <form onSubmit={handleSaveCountdown} className={`${cardClass} space-y-4 p-6`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 type-label text-soft">
+              <Clock className="h-3.5 w-3.5 text-secreto" />
+              Timer até o amigo secreto (enfeite)
+            </span>
+            {countdownAt ? <Badge tone="ok">Ativo</Badge> : <Badge>Desativado</Badge>}
+          </div>
+
+          <p className="text-[13px] text-soft">
+            Mostra a contagem regressiva para os participantes. Nada acontece automaticamente
+            quando o tempo zera; o sorteio só roda quando você clicar no botão acima.
+          </p>
+
+          <div className="flex flex-wrap items-end gap-2.5">
+            <div className="min-w-[230px] flex-1">
+              <Field label="Data e hora alvo (seu fuso local)">
+                <input
+                  type="datetime-local"
+                  value={countdownInput}
+                  onChange={(e) => setCountdownInput(e.target.value)}
+                  className={`${inputClass} font-mono text-[13px]`}
+                />
+              </Field>
+            </div>
+            <Button type="submit" variant="secondary" disabled={busy || !countdownInput}>
+              Salvar timer
+            </Button>
+            {countdownAt ? (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void handleClearCountdown()}
+              >
+                Remover
+              </Button>
+            ) : null}
+          </div>
+
+          {countdownAt ? (
+            <CountdownBanner countdownAt={countdownAt} phase={phase} compact />
+          ) : null}
+        </form>
 
         <div className={`${cardClass} overflow-hidden`}>
           <div className="flex items-center justify-between border-b border-line px-5 py-3.5">

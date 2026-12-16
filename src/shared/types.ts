@@ -2,6 +2,7 @@ export type EventPhase = "open" | "drawn";
 export type KeyMode = "managed" | "byok";
 export type ChatSenderRole = "giver" | "receiver";
 export type ChatChannel = "target" | "santa";
+export type GiftSentStatus = "none" | "choosing" | "bought" | "sent";
 
 export interface EncryptedPrivateKeyBlob {
   v: 1;
@@ -44,6 +45,8 @@ export interface PublicParticipant {
   keyMode: KeyMode;
   publicKeyFingerprint: string;
   hasSubmittedProfile: boolean;
+  giftSentStatus: GiftSentStatus;
+  giftReceived: boolean;
   createdAt: string;
 }
 
@@ -67,9 +70,12 @@ export interface MeResponse {
     encryptedPrivateKey: EncryptedPrivateKeyBlob | null;
     hasSubmittedProfile: boolean;
     profileUpdatedAt: string | null;
+    giftSentStatus: GiftSentStatus;
+    giftReceived: boolean;
   };
   phase: EventPhase;
   drawnAt: string | null;
+  countdownAt: string | null;
   participants: PublicParticipant[];
   target: TargetInfo | null;
   secretSantaPublicKeyPem: string | null;

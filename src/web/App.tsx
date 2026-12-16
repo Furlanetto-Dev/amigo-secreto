@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, LogOut, RefreshCw, ShieldCheck, Users } from "lucide-react";
+import { Download, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
 import { importKeyWrapKeyBase64, unwrapPrivateKeyPem } from "@/shared/crypto";
 import type { BuildMeta, EventPhase, MeResponse } from "@/shared/types";
 import { AdminPage } from "@/web/components/AdminPage";
 import { AnonymousChat } from "@/web/components/AnonymousChat";
 import { AuthScreen } from "@/web/components/AuthScreen";
 import { GateScreen } from "@/web/components/GateScreen";
+import { HomeOverview } from "@/web/components/HomeOverview";
 import { ShippingForm } from "@/web/components/ShippingForm";
 import { TargetView } from "@/web/components/TargetView";
 import {
   AuditModal,
   Avatar,
-  Badge,
   Button,
-  cardClass,
   Logo,
   Segmented,
 } from "@/web/components/ui";
@@ -24,17 +23,18 @@ import {
   loadSessionWrapKey,
 } from "@/web/lib/api";
 
-type DashboardTab = "target" | "shipping" | "chat";
+type DashboardTab = "home" | "target" | "shipping" | "chat";
 
 export function App() {
   const [route, setRoute] = useState<string>(() => window.location.pathname);
   const [loading, setLoading] = useState(true);
   const [gateUnlocked, setGateUnlocked] = useState(false);
   const [phase, setPhase] = useState<EventPhase>("open");
+  const [countdownAt, setCountdownAt] = useState<string | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
   const [buildMeta, setBuildMeta] = useState<BuildMeta>({ commit: null, builtAt: null });
   const [auditOpen, setAuditOpen] = useState(false);
-  const [tab, setTab] = useState<DashboardTab>("target");
+  const [tab, setTab] = useState<DashboardTab>("home");
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
@@ -61,11 +61,13 @@ export function App() {
       setBuildMeta(meta);
       setGateUnlocked(status.gateUnlocked);
       setPhase(status.phase);
+      setCountdownAt(status.countdownAt);
 
       if (status.gateUnlocked && status.authenticated) {
         const meData = await api.getMe();
         setMe(meData);
         setPhase(meData.phase);
+        setCountdownAt(meData.countdownAt);
       } else {
         setMe(null);
       }
@@ -130,7 +132,13 @@ export function App() {
   }
 
   if (!me) {
-    return <AuthScreen phase={phase} onAuthenticated={() => void refreshState(false)} />;
+    return (
+      <AuthScreen
+        phase={phase}
+        countdownAt={countdownAt}
+        onAuthenticated={() => void refreshState(false)}
+      />
+    );
   }
 
   const canDownloadBackup =
@@ -180,64 +188,12 @@ export function App() {
 
       <main className="mx-auto max-w-4xl space-y-6 px-4 pt-6">
         {me.phase === "open" ? (
-          <div className="space-y-6 animate-fade-in">
-            <div className={`${cardClass} space-y-4 p-6`}>
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-1.5">
-                  <Badge tone="warn">Fase 1 · Aguardando sorteio</Badge>
-                  <h1 className="type-heading text-ink">Sua chave está pronta</h1>
-                  <p className="max-w-xl text-[14px] text-soft">
-                    Assim que todo mundo criar conta e o sorteio rodar, você vai ver quem tirou e
-                    poderá preencher seu endereço criptografado para quem te tirou.
-                  </p>
-                </div>
-                {canDownloadBackup ? (
-                  <Button variant="secondary" size="sm" onClick={() => void handleDownloadKeyBackup()}>
-                    <Download className="h-3.5 w-3.5" />
-                    Backup da chave (.pem)
-                  </Button>
-                ) : null}
-              </div>
-
-              <div className="rounded-lg border border-line bg-surface/60 px-4 py-3 font-mono text-[12px] text-soft">
-                Sua chave pública ({me.user.keyMode === "byok" ? "própria" : "automática"}):{" "}
-                <span className="text-ink">{me.user.publicKeyFingerprint}</span>
-              </div>
-            </div>
-
-            <div className={`${cardClass} overflow-hidden`}>
-              <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-                <span className="inline-flex items-center gap-2 type-label text-soft">
-                  <Users className="h-3.5 w-3.5" />
-                  Participantes cadastrados
-                </span>
-                <span className="font-mono text-[11px] text-soft">
-                  {me.participants.length} {me.participants.length === 1 ? "pessoa" : "pessoas"}
-                </span>
-              </div>
-
-              <ul className="divide-y divide-line">
-                {me.participants.map((p) => (
-                  <li key={p.id} className="flex items-center justify-between gap-3 px-5 py-3">
-                    <div className="flex items-center gap-3">
-                      <Avatar name={p.username} seed={p.id} size="sm" />
-                      <span className="text-[14px] font-semibold text-ink">
-                        {p.username}
-                        {p.id === me.user.id ? (
-                          <span className="ml-2 font-mono text-[11px] font-normal text-soft">
-                            (você)
-                          </span>
-                        ) : null}
-                      </span>
-                    </div>
-                    <span className="font-mono text-[11px] text-soft">
-                      {p.publicKeyFingerprint}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
+          <HomeOverview
+            me={me}
+            canDownloadBackup={canDownloadBackup}
+            onDownloadBackup={() => void handleDownloadKeyBackup()}
+            onStatusUpdated={() => void refreshState(true)}
+          />
         ) : (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -245,6 +201,10 @@ export function App() {
                 value={tab}
                 onChange={setTab}
                 options={[
+                  {
+                    value: "home",
+                    label: "Início",
+                  },
                   {
                     value: "target",
                     label: "Quem eu tirei",
@@ -269,6 +229,16 @@ export function App() {
                 </Button>
               ) : null}
             </div>
+
+            {tab === "home" ? (
+              <HomeOverview
+                me={me}
+                canDownloadBackup={canDownloadBackup}
+                onDownloadBackup={() => void handleDownloadKeyBackup()}
+                onStatusUpdated={() => void refreshState(true)}
+                onGoToTab={(nextTab) => setTab(nextTab)}
+              />
+            ) : null}
 
             {tab === "target" ? <TargetView me={me} /> : null}
 

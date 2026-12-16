@@ -10,6 +10,7 @@ import {
 } from "@/shared/crypto";
 import type { EventPhase, KeyMode } from "@/shared/types";
 import { api, ApiError, saveSessionWrapKey } from "@/web/lib/api";
+import { CountdownBanner } from "@/web/components/CountdownBanner";
 import {
   Badge,
   Button,
@@ -26,9 +27,11 @@ openssl pkey -in privada.pem -pubout -out publica.pem`;
 
 export function AuthScreen({
   phase,
+  countdownAt,
   onAuthenticated,
 }: {
   phase: EventPhase;
+  countdownAt: string | null;
   onAuthenticated: () => void;
 }) {
   const [tab, setTab] = useState<"login" | "register">(phase === "open" ? "register" : "login");
@@ -153,6 +156,8 @@ export function AuthScreen({
               : "Sorteio realizado. Entre na sua conta para ver quem você tirou."}
           </p>
         </div>
+
+        <CountdownBanner countdownAt={countdownAt} phase={phase} compact />
 
         <div className={`${cardClass} space-y-5 p-6`}>
           {phase === "open" ? (

@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { MessageSquare, Send } from "lucide-react";
+import { AlertTriangle, MessageSquare, Send } from "lucide-react";
 import type { ChatChannel, ChatMessageDto } from "@/shared/types";
 import { api, ApiError } from "@/web/lib/api";
 import { Button, cardClass, cn, inputClass, Segmented } from "@/web/components/ui";
@@ -61,6 +61,18 @@ export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
 
   return (
     <div className="space-y-4 animate-fade-in">
+      <div
+        role="note"
+        className="flex items-start gap-3 rounded-xl border border-warn/35 bg-warn/10 px-4 py-3 text-[13px] text-warn"
+      >
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+        <p>
+          <strong className="font-semibold text-ink">Cuidado com o jeito de escrever:</strong>{" "}
+          evite gírias, bordões, emojis ou vícios de digitação que entreguem quem você é. A outra
+          pessoa pode reconhecer você pelo estilo das mensagens.
+        </p>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Segmented
           value={channel}

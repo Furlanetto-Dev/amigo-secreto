@@ -21,10 +21,12 @@ import { chatMessages, draws, eventState, sessions, users } from "@/server/db/sc
 import { importRsaPublicKey } from "@/shared/crypto";
 import { generateDerangement } from "@/shared/draw";
 import {
+  adminCountdownSchema,
   adminLoginSchema,
   chatMessageBodySchema,
   encryptedEnvelopeSchema,
   gateUnlockSchema,
+  giftStatusBodySchema,
   loginBodySchema,
   loginChallengeSchema,
   registerBodySchema,
@@ -84,6 +86,8 @@ async function listPublicParticipants(db: AppDb): Promise<PublicParticipant[]> {
       keyMode: users.keyMode,
       publicKeyFingerprint: users.publicKeyFingerprint,
       encryptedProfile: users.encryptedProfile,
+      giftSentStatus: users.giftSentStatus,
+      giftReceived: users.giftReceived,
       createdAt: users.createdAt,
     })
     .from(users)
@@ -95,6 +99,8 @@ async function listPublicParticipants(db: AppDb): Promise<PublicParticipant[]> {
     keyMode: r.keyMode,
     publicKeyFingerprint: r.publicKeyFingerprint,
     hasSubmittedProfile: r.encryptedProfile !== null,
+    giftSentStatus: r.giftSentStatus,
+    giftReceived: r.giftReceived,
     createdAt: r.createdAt.toISOString(),
   }));
 }
@@ -137,6 +143,7 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
         gateUnlocked: false,
         authenticated: false,
         phase: state.phase,
+        countdownAt: state.countdownAt?.toISOString() ?? null,
       });
     }
 
@@ -148,6 +155,7 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
       gateUnlocked: true,
       authenticated: Boolean(userSession?.userId),
       phase: state.phase,
+      countdownAt: state.countdownAt?.toISOString() ?? null,
       participantCount: countRow?.count ?? 0,
     });
   });
@@ -423,9 +431,12 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
         encryptedPrivateKey: currentUser.encryptedPrivateKey,
         hasSubmittedProfile: currentUser.encryptedProfile !== null,
         profileUpdatedAt: currentUser.profileUpdatedAt?.toISOString() ?? null,
+        giftSentStatus: currentUser.giftSentStatus,
+        giftReceived: currentUser.giftReceived,
       },
       phase: state.phase,
       drawnAt: state.drawnAt?.toISOString() ?? null,
+      countdownAt: state.countdownAt?.toISOString() ?? null,
       participants,
       target,
       secretSantaPublicKeyPem,
@@ -433,6 +444,40 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
     };
 
     return c.json(payload);
+  });
+
+  // Atualizar status público do presente (sem revelar pares)
+  app.put("/api/me/status", async (c) => {
+    const auth = await requireUser(c);
+    if (auth.error || !auth.user) return auth.error!;
+
+    const state = await getEventStateRow(db);
+    if (state.phase !== "drawn") {
+      return c.json({ error: "Os status de presente só abrem após o sorteio." }, 409);
+    }
+
+    const raw = await c.req.json().catch(() => null);
+    const parsed = giftStatusBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Status inválido." }, 400);
+    }
+
+    const nextSent = parsed.data.giftSentStatus ?? auth.user.giftSentStatus;
+    const nextReceived = parsed.data.giftReceived ?? auth.user.giftReceived;
+
+    await db
+      .update(users)
+      .set({
+        giftSentStatus: nextSent,
+        giftReceived: nextReceived,
+      })
+      .where(eq(users.id, auth.user.id));
+
+    return c.json({
+      ok: true,
+      giftSentStatus: nextSent,
+      giftReceived: nextReceived,
+    });
   });
 
   // Salvar/sobrescrever o pacote criptografado de endereço + tamanhos do usuário logado
@@ -622,8 +667,28 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
     return c.json({
       phase: state.phase,
       drawnAt: state.drawnAt?.toISOString() ?? null,
+      countdownAt: state.countdownAt?.toISOString() ?? null,
       participants,
     });
+  });
+
+  app.put("/api/admin/countdown", async (c) => {
+    if (!(await requireAdmin(c))) {
+      return c.json({ error: "Não autenticado como admin." }, 401);
+    }
+    const raw = await c.req.json().catch(() => null);
+    const parsed = adminCountdownSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.issues[0]?.message ?? "Data inválida." }, 400);
+    }
+    const nextDate = parsed.data.countdownAt ? new Date(parsed.data.countdownAt) : null;
+    await getEventStateRow(db);
+    await db
+      .update(eventState)
+      .set({ countdownAt: nextDate, updatedAt: new Date() })
+      .where(eq(eventState.id, 1));
+
+    return c.json({ ok: true, countdownAt: nextDate?.toISOString() ?? null });
   });
 
   app.delete("/api/admin/participants/:id", async (c) => {
@@ -711,7 +776,14 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
     await db.transaction(async (tx) => {
       await tx.delete(chatMessages);
       await tx.delete(draws);
-      await tx.update(users).set({ encryptedProfile: null, profileUpdatedAt: null });
+      await tx
+        .update(users)
+        .set({
+          encryptedProfile: null,
+          profileUpdatedAt: null,
+          giftSentStatus: "none",
+          giftReceived: false,
+        });
       await tx
         .update(eventState)
         .set({ phase: "open", drawnAt: null, updatedAt: new Date() })

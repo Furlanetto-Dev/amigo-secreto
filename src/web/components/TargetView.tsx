@@ -1,5 +1,6 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { Check, Copy, KeyRound, LockOpen, Terminal, Upload } from "lucide-react";
+import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
+import { Check, Copy, KeyRound, LockOpen, RotateCcw, Sparkles, Terminal, Upload } from "lucide-react";
+import { PERSON_COLORS, personColor } from "@/shared/colors";
 import {
   buildOfflineDecryptSnippet,
   decryptEnvelope,
@@ -32,8 +33,51 @@ function formatPhoneDisplay(phone: string): string {
   return `+55 ${phone}`;
 }
 
+const BURST_PARTICLES = Array.from({ length: 18 }, (_, i) => {
+  const angle = (i / 18) * Math.PI * 2;
+  const radius = 84 + (i % 3) * 28;
+  return {
+    id: i,
+    tx: `${Math.round(Math.cos(angle) * radius)}px`,
+    ty: `${Math.round(Math.sin(angle) * radius)}px`,
+    rot: `${(i * 47) % 360}deg`,
+    color: PERSON_COLORS[i % PERSON_COLORS.length]!,
+    delay: `${(i % 4) * 35}ms`,
+  };
+});
+
+function revealStorageKey(userId: string, drawnAt: string | null): string {
+  return `hs_revealed:${userId}:${drawnAt ?? "v1"}`;
+}
+
+function hasAlreadyRevealed(userId: string, drawnAt: string | null): boolean {
+  try {
+    return localStorage.getItem(revealStorageKey(userId, drawnAt)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markRevealed(userId: string, drawnAt: string | null): void {
+  try {
+    localStorage.setItem(revealStorageKey(userId, drawnAt), "1");
+  } catch {
+    // ignora
+  }
+}
+
 export function TargetView({ me }: { me: MeResponse }) {
   const target = me.target;
+  const [stage, setStage] = useState<"sealed" | "rolling" | "revealed">(() =>
+    hasAlreadyRevealed(me.user.id, me.drawnAt) ? "revealed" : "sealed",
+  );
+  const [rollingCandidate, setRollingCandidate] = useState<{ id: string; username: string } | null>(
+    null,
+  );
+  const [rollStep, setRollStep] = useState(0);
+  const [justRevealed, setJustRevealed] = useState(false);
+  const timersRef = useRef<number[]>([]);
+
   const [decrypted, setDecrypted] = useState<ShippingProfilePayload | null>(null);
   const [decryptError, setDecryptError] = useState<string | null>(null);
   const [unlockPassword, setUnlockPassword] = useState("");
@@ -43,6 +87,67 @@ export function TargetView({ me }: { me: MeResponse }) {
   const [showOffline, setShowOffline] = useState(false);
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      for (const t of timersRef.current) window.clearTimeout(t);
+      timersRef.current = [];
+    };
+  }, []);
+
+  function startRevealAnimation() {
+    if (!target) return;
+    for (const t of timersRef.current) window.clearTimeout(t);
+    timersRef.current = [];
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) {
+      markRevealed(me.user.id, me.drawnAt);
+      setStage("revealed");
+      setJustRevealed(false);
+      return;
+    }
+
+    const others = me.participants
+      .filter((p) => p.id !== me.user.id)
+      .map((p) => ({ id: p.id, username: p.username }));
+    const pool = others.length > 0 ? others : [{ id: target.id, username: target.username }];
+
+    // Passos com desaceleracao suave (~2.4s no total)
+    const delays = [
+      55, 55, 60, 65, 70, 75, 85, 95, 110, 125, 145, 170, 200, 240, 290, 360, 440,
+    ];
+
+    setStage("rolling");
+    setJustRevealed(false);
+
+    let elapsed = 0;
+    delays.forEach((delay, idx) => {
+      elapsed += delay;
+      const timerId = window.setTimeout(() => {
+        const isLast = idx === delays.length - 1;
+        if (isLast) {
+          setRollingCandidate({ id: target.id, username: target.username });
+          setRollStep((s) => s + 1);
+          const finishTimer = window.setTimeout(() => {
+            markRevealed(me.user.id, me.drawnAt);
+            setStage("revealed");
+            setJustRevealed(true);
+          }, 260);
+          timersRef.current.push(finishTimer);
+          return;
+        }
+        // Evita mostrar o alvo imediatamente antes do ultimo passo quando ha outros participantes
+        let pick = pool[idx % pool.length]!;
+        if (pool.length > 1 && idx >= delays.length - 3 && pick.id === target.id) {
+          pick = pool[(idx + 1) % pool.length]!;
+        }
+        setRollingCandidate(pick);
+        setRollStep((s) => s + 1);
+      }, elapsed);
+      timersRef.current.push(timerId);
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -159,21 +264,117 @@ export function TargetView({ me }: { me: MeResponse }) {
     );
   }
 
+  if (stage === "sealed") {
+    return (
+      <div
+        className={`${cardClass} flex flex-col items-center justify-center px-6 py-14 text-center animate-fade-in`}
+      >
+        <Badge tone="ok">Sorteio pronto</Badge>
+        <h2 className="type-heading mt-4 max-w-md text-ink">
+          Hora de <span className="type-accent font-normal text-[33px]">descobrir</span> quem você
+          tirou
+        </h2>
+        <p className="mt-2 max-w-sm text-[14px] text-soft">
+          Confira se não tem ninguém olhando sua tela antes de abrir o resultado.
+        </p>
+        <div className="mt-7">
+          <Button variant="primary" size="lg" onClick={startRevealAnimation}>
+            <Sparkles className="h-4 w-4" />
+            Revelar meu amigo secreto
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (stage === "rolling") {
+    const shown = rollingCandidate ?? { id: target.id, username: "..." };
+    const ringColor = personColor(shown.id);
+    return (
+      <div
+        className={`${cardClass} flex flex-col items-center justify-center px-6 py-14 text-center`}
+      >
+        <p className="type-label text-soft">Sorteando</p>
+        <div
+          key={rollStep}
+          className="hs-slot-tick mt-5 flex flex-col items-center gap-3 rounded-2xl border bg-surface/80 px-10 py-7"
+          style={{ borderColor: ringColor }}
+        >
+          <Avatar name={shown.username} seed={shown.id} size="lg" />
+          <span className="type-heading text-ink">{shown.username}</span>
+        </div>
+        <p className="mt-5 font-mono text-[11px] uppercase tracking-widest text-soft">
+          Desacelerando...
+        </p>
+      </div>
+    );
+  }
+
+  const targetColor = personColor(target.id);
+
   return (
     <div className="space-y-4 animate-fade-in">
-      <div className={`${cardClass} flex flex-wrap items-center justify-between gap-4 p-6`}>
-        <div className="flex items-center gap-4">
-          <Avatar name={target.username} seed={target.id} size="lg" />
-          <div>
-            <p className="type-label text-soft">Você tirou</p>
-            <h2 className="type-heading mt-1 text-ink">{target.username}</h2>
+      <div
+        className={`${cardClass} relative overflow-hidden p-6 ${justRevealed ? "animate-pop" : ""}`}
+        style={
+          justRevealed
+            ? {
+                borderColor: targetColor,
+              }
+            : undefined
+        }
+      >
+        {justRevealed ? (
+          <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+            {BURST_PARTICLES.map((p) => (
+              <span
+                key={p.id}
+                className="hs-particle absolute top-1/2 left-12 h-2 w-2 rounded-full"
+                style={
+                  {
+                    backgroundColor: p.color,
+                    animationDelay: p.delay,
+                    "--tx": p.tx,
+                    "--ty": p.ty,
+                    "--rot": p.rot,
+                  } as CSSProperties
+                }
+              />
+            ))}
+          </div>
+        ) : null}
+
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div
+              className="rounded-full p-0.5"
+              style={{ boxShadow: `0 0 0 2px ${targetColor}` }}
+            >
+              <Avatar name={target.username} seed={target.id} size="lg" />
+            </div>
+            <div>
+              <p className="type-label text-soft">Você tirou</p>
+              <h2 className="type-heading mt-1 text-ink">{target.username}</h2>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {target.hasSubmittedProfile ? (
+              <Badge tone="ok">Endereço enviado</Badge>
+            ) : (
+              <Badge tone="warn">Aguardando preencher endereço</Badge>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={startRevealAnimation}
+              title="Rever animação da revelação"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Rever
+            </Button>
           </div>
         </div>
-        {target.hasSubmittedProfile ? (
-          <Badge tone="ok">Endereço enviado</Badge>
-        ) : (
-          <Badge tone="warn">Aguardando preencher endereço</Badge>
-        )}
       </div>
 
       {!target.encryptedProfile ? (

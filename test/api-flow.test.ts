@@ -180,6 +180,17 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     expect(overviewBefore.data.phase).toBe("open");
     expect(overviewBefore.data.participants.length).toBe(3);
 
+    // Admin configura timer de enfeite
+    const futureIso = "2026-12-25T21:00:00.000Z";
+    const setTimer = await reqJson(app, adminJar, "PUT", "/api/admin/countdown", {
+      countdownAt: futureIso,
+    });
+    expect(setTimer.status).toBe(200);
+    expect(setTimer.data.countdownAt).toBe(futureIso);
+
+    const statusWithTimer = await reqJson(app, mariaJar, "GET", "/api/status");
+    expect(statusWithTimer.data.countdownAt).toBe(futureIso);
+
     const drawRes = await reqJson(app, adminJar, "POST", "/api/admin/draw");
     expect(drawRes.status).toBe(200);
     expect(drawRes.data.count).toBe(3);
@@ -288,6 +299,22 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     expect((mariaReadsTarget.data.messages as ChatMessageDto[]).length).toBe(2);
     expect((mariaReadsTarget.data.messages as ChatMessageDto[])[1]?.body).toBe("Escura, valeu!");
 
+    // 7b. Public gift status update on home page (no spoilers)
+    const mariaStatusRes = await reqJson(app, mariaJar, "PUT", "/api/me/status", {
+      giftSentStatus: "sent",
+      giftReceived: true,
+    });
+    expect(mariaStatusRes.status).toBe(200);
+    expect(mariaStatusRes.data.giftSentStatus).toBe("sent");
+    expect(mariaStatusRes.data.giftReceived).toBe(true);
+
+    const joaoSeesWall = await reqJson(app, joaoJar, "GET", "/api/me");
+    const mariaOnWall = (joaoSeesWall.data as MeResponse).participants.find(
+      (p) => p.username === "Maria",
+    );
+    expect(mariaOnWall?.giftSentStatus).toBe("sent");
+    expect(mariaOnWall?.giftReceived).toBe(true);
+
     // 8. Admin reset reopens event while keeping participants
     const resetRes = await reqJson(app, adminJar, "POST", "/api/admin/reset", {
       confirm: "RESETAR",
@@ -296,6 +323,6 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     const overviewAfter = await reqJson(app, adminJar, "GET", "/api/admin/overview");
     expect(overviewAfter.data.phase).toBe("open");
     expect(overviewAfter.data.participants.length).toBe(3);
-    expect(overviewAfter.data.participants.every((p: { hasSubmittedProfile: boolean }) => !p.hasSubmittedProfile)).toBe(true);
+    expect(overviewAfter.data.participants.every((p: { hasSubmittedProfile: boolean; giftSentStatus: string; giftReceived: boolean }) => !p.hasSubmittedProfile && p.giftSentStatus === "none" && !p.giftReceived)).toBe(true);
   });
 });

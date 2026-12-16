@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
@@ -14,6 +15,7 @@ import type {
   EncryptedEnvelope,
   EncryptedPrivateKeyBlob,
   EventPhase,
+  GiftSentStatus,
   KeyMode,
 } from "@/shared/types";
 
@@ -21,6 +23,7 @@ export const eventState = pgTable("event_state", {
   id: integer("id").primaryKey(),
   phase: text("phase").$type<EventPhase>().notNull().default("open"),
   drawnAt: timestamp("drawn_at", { withTimezone: true }),
+  countdownAt: timestamp("countdown_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -37,6 +40,8 @@ export const users = pgTable("users", {
   encryptedPrivateKey: jsonb("encrypted_private_key").$type<EncryptedPrivateKeyBlob | null>(),
   encryptedProfile: jsonb("encrypted_profile").$type<EncryptedEnvelope | null>(),
   profileUpdatedAt: timestamp("profile_updated_at", { withTimezone: true }),
+  giftSentStatus: text("gift_sent_status").$type<GiftSentStatus>().notNull().default("none"),
+  giftReceived: boolean("gift_received").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

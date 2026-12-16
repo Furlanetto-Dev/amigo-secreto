@@ -1,5 +1,5 @@
-import { type FormEvent, useState } from "react";
-import { CheckCircle2, ExternalLink, Lock, ShieldCheck } from "lucide-react";
+import { type FormEvent, useRef, useState } from "react";
+import { CheckCircle2, ExternalLink, Lock, Search, ShieldCheck } from "lucide-react";
 import { encryptForRecipient } from "@/shared/crypto";
 import { shippingProfileSchema } from "@/shared/schemas";
 import type { ShippingProfilePayload } from "@/shared/types";
@@ -27,6 +27,73 @@ function formatPhone(value: string): string {
     return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
   }
   return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+}
+
+interface CepAddress {
+  rua: string;
+  bairro: string;
+  cidade: string;
+  uf: string;
+}
+
+async function fetchCepClientSide(digits: string): Promise<CepAddress | null> {
+  // Consulta 100% direta do navegador (nunca passa pelo nosso servidor para preservar privacidade)
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4500);
+    const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`, {
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    if (res.ok) {
+      const data = (await res.json()) as {
+        erro?: boolean | string;
+        logradouro?: string;
+        bairro?: string;
+        localidade?: string;
+        uf?: string;
+      };
+      if (data.erro === true || data.erro === "true") return null;
+      if (data.localidade || data.logradouro) {
+        return {
+          rua: data.logradouro ?? "",
+          bairro: data.bairro ?? "",
+          cidade: data.localidade ?? "",
+          uf: (data.uf ?? "").toUpperCase(),
+        };
+      }
+    }
+  } catch {
+    // Tenta fallback na BrasilAPI
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4500);
+    const res = await fetch(`https://brasilapi.com.br/api/cep/v2/${digits}`, {
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      street?: string;
+      neighborhood?: string;
+      city?: string;
+      state?: string;
+    };
+    if (data.city || data.street) {
+      return {
+        rua: data.street ?? "",
+        bairro: data.neighborhood ?? "",
+        cidade: data.city ?? "",
+        uf: (data.state ?? "").toUpperCase(),
+      };
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
 }
 
 export function ShippingForm({
@@ -57,35 +124,50 @@ export function ShippingForm({
   const [tamanhoCalcado, setTamanhoCalcado] = useState("");
   const [observacaoEnvio, setObservacaoEnvio] = useState("");
 
-  const [cepLoading, setCepLoading] = useState(false);
+  const [cepStatus, setCepStatus] = useState<
+    { state: "idle" | "loading" | "found" | "not_found"; text?: string }
+  >({ state: "idle" });
+  const lastFetchedCepRef = useRef<string>("");
+  const numeroInputRef = useRef<HTMLInputElement | null>(null);
+
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedJustNow, setSavedJustNow] = useState(false);
 
-  async function lookupCep(rawCep: string) {
+  async function lookupCep(rawCep: string, force = false) {
     const digits = rawCep.replace(/\D/g, "");
-    if (digits.length !== 8) return;
-    setCepLoading(true);
-    try {
-      const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        erro?: boolean;
-        logradouro?: string;
-        bairro?: string;
-        localidade?: string;
-        uf?: string;
-      };
-      if (data.erro) return;
-      if (data.logradouro && !rua) setRua(data.logradouro);
-      if (data.bairro && !bairro) setBairro(data.bairro);
-      if (data.localidade) setCidade(data.localidade);
-      if (data.uf) setUf(data.uf);
-    } catch {
-      // Consulta opcional de CEP falhou; usuário preenche manualmente
-    } finally {
-      setCepLoading(false);
+    if (digits.length !== 8) {
+      setCepStatus({ state: "idle" });
+      return;
+    }
+    if (!force && lastFetchedCepRef.current === digits) return;
+    lastFetchedCepRef.current = digits;
+    setCepStatus({ state: "loading", text: "Buscando endereço pelo CEP..." });
+
+    const result = await fetchCepClientSide(digits);
+    // Garante que o usuario ainda esta com o mesmo CEP digitado
+    if (lastFetchedCepRef.current !== digits) return;
+
+    if (!result) {
+      setCepStatus({
+        state: "not_found",
+        text: "CEP não encontrado. Confira os dígitos ou preencha manualmente.",
+      });
+      return;
+    }
+
+    setRua(result.rua);
+    setBairro(result.bairro);
+    setCidade(result.cidade);
+    setUf(result.uf);
+    setCepStatus({
+      state: "found",
+      text: "Endereço preenchido automaticamente (consulta feita direto no seu navegador).",
+    });
+
+    if (result.rua && !semNumero && !numero) {
+      numeroInputRef.current?.focus();
     }
   }
 
@@ -182,6 +264,11 @@ export function ShippingForm({
           <Field
             label="CEP"
             error={fieldErrors.cep}
+            hint={
+              cepStatus.state === "not_found"
+                ? undefined
+                : cepStatus.text ?? "Digite os 8 números para preencher rua, bairro, cidade e UF."
+            }
             right={
               <a
                 href="https://buscacepinter.correios.com.br/app/endereco/index.php"
@@ -194,32 +281,52 @@ export function ShippingForm({
               </a>
             }
           >
-            <div className="relative">
-              <input
-                type="text"
-                inputMode="numeric"
-                value={cep}
-                onChange={(e) => {
-                  const formatted = formatCep(e.target.value);
-                  setCep(formatted);
-                  if (formatted.replace(/\D/g, "").length === 8) {
-                    void lookupCep(formatted);
-                  }
-                }}
-                placeholder="Ex.: 05410-001"
-                className={`${inputClass} font-mono`}
-              />
-              {cepLoading ? (
-                <span className="absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[11px] text-soft">
-                  Buscando...
-                </span>
-              ) : null}
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="postal-code"
+                  value={cep}
+                  onChange={(e) => {
+                    const formatted = formatCep(e.target.value);
+                    setCep(formatted);
+                    const digits = formatted.replace(/\D/g, "");
+                    if (digits.length === 8) {
+                      void lookupCep(formatted);
+                    } else {
+                      lastFetchedCepRef.current = "";
+                      setCepStatus({ state: "idle" });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (cep.replace(/\D/g, "").length === 8) {
+                      void lookupCep(cep);
+                    }
+                  }}
+                  placeholder="Ex.: 05410-001"
+                  className={`${inputClass} font-mono`}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={cep.replace(/\D/g, "").length !== 8 || cepStatus.state === "loading"}
+                onClick={() => void lookupCep(cep, true)}
+              >
+                <Search className="h-4 w-4" />
+                {cepStatus.state === "loading" ? "Buscando..." : "Buscar"}
+              </Button>
             </div>
+            {cepStatus.state === "not_found" && cepStatus.text ? (
+              <p className="mt-1.5 text-[12px] text-warn">{cepStatus.text}</p>
+            ) : null}
           </Field>
 
           <Field label="Rua / Avenida" error={fieldErrors.rua}>
             <input
               type="text"
+              autoComplete="street-address"
               value={rua}
               onChange={(e) => setRua(e.target.value)}
               placeholder="Ex.: Avenida dos Leones"
@@ -231,6 +338,7 @@ export function ShippingForm({
             <Field label="Número" error={fieldErrors.numero}>
               <div className="flex items-center gap-2">
                 <input
+                  ref={numeroInputRef}
                   type="text"
                   value={semNumero ? "" : numero}
                   disabled={semNumero}

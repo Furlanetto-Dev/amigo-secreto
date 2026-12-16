@@ -83,6 +83,18 @@ export const adminLoginSchema = z.object({
   password: z.string().min(1, "Digite a senha de admin.").max(512),
 });
 
+export const adminCountdownSchema = z.object({
+  countdownAt: z
+    .string()
+    .datetime({ offset: true, message: "Data/hora inválida." })
+    .nullable(),
+});
+
+export const giftStatusBodySchema = z.object({
+  giftSentStatus: z.enum(["none", "choosing", "bought", "sent"]).optional(),
+  giftReceived: z.boolean().optional(),
+});
+
 export const chatMessageBodySchema = z.object({
   body: z
     .string()
