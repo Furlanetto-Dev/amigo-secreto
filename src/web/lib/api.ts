@@ -1,0 +1,167 @@
+import type {
+  BuildMeta,
+  ChatChannel,
+  ChatMessageDto,
+  EncryptedEnvelope,
+  EncryptedPrivateKeyBlob,
+  EventPhase,
+  KeyMode,
+  MeResponse,
+  PublicParticipant,
+} from "@/shared/types";
+
+const WRAP_KEY_STORAGE_KEY = "hs_wrap_key_v1";
+
+export function saveSessionWrapKey(b64: string): void {
+  try {
+    sessionStorage.setItem(WRAP_KEY_STORAGE_KEY, b64);
+  } catch {
+    // sessionStorage indisponível
+  }
+}
+
+export function loadSessionWrapKey(): string | null {
+  try {
+    return sessionStorage.getItem(WRAP_KEY_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function clearSessionWrapKey(): void {
+  try {
+    sessionStorage.removeItem(WRAP_KEY_STORAGE_KEY);
+  } catch {
+    // ignora
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+
+  const data = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) {
+    throw new ApiError(data?.error ?? `Erro HTTP ${res.status}`, res.status);
+  }
+  return data as T;
+}
+
+export const api = {
+  getBuildMeta: () => request<BuildMeta>("/api/build-meta"),
+
+  getStatus: () =>
+    request<{
+      gateUnlocked: boolean;
+      authenticated: boolean;
+      phase: EventPhase;
+      participantCount?: number;
+    }>("/api/status"),
+
+  unlockGate: (password: string) =>
+    request<{ ok: true }>("/api/gate/unlock", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+
+  lockGate: () =>
+    request<{ ok: true }>("/api/gate/lock", {
+      method: "POST",
+    }),
+
+  authChallenge: (username: string) =>
+    request<{ authSalt: string; keyWrapSalt: string; keyMode: KeyMode }>("/api/auth/challenge", {
+      method: "POST",
+      body: JSON.stringify({ username }),
+    }),
+
+  register: (body: {
+    username: string;
+    authVerifier: string;
+    authSalt: string;
+    keyWrapSalt: string;
+    keyMode: KeyMode;
+    publicKeyPem: string;
+    encryptedPrivateKey: EncryptedPrivateKeyBlob | null;
+  }) =>
+    request<{ ok: true; id: string; username: string }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  login: (body: { username: string; authVerifier: string }) =>
+    request<{ ok: true }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  logout: () =>
+    request<{ ok: true }>("/api/auth/logout", {
+      method: "POST",
+    }),
+
+  getMe: () => request<MeResponse>("/api/me"),
+
+  saveEncryptedProfile: (envelope: EncryptedEnvelope) =>
+    request<{ ok: true; profileUpdatedAt: string }>("/api/profile/encrypted", {
+      method: "PUT",
+      body: JSON.stringify(envelope),
+    }),
+
+  getChat: (channel: ChatChannel) =>
+    request<{ messages: ChatMessageDto[] }>(`/api/chat/${channel}`),
+
+  sendChatMessage: (channel: ChatChannel, body: string) =>
+    request<{ message: ChatMessageDto }>(`/api/chat/${channel}`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    }),
+
+  adminLogin: (password: string) =>
+    request<{ ok: true }>("/api/admin/login", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+
+  adminLogout: () =>
+    request<{ ok: true }>("/api/admin/logout", {
+      method: "POST",
+    }),
+
+  adminOverview: () =>
+    request<{
+      phase: EventPhase;
+      drawnAt: string | null;
+      participants: PublicParticipant[];
+    }>("/api/admin/overview"),
+
+  adminDeleteParticipant: (id: string) =>
+    request<{ ok: true }>(`/api/admin/participants/${id}`, {
+      method: "DELETE",
+    }),
+
+  adminDraw: () =>
+    request<{ ok: true; count: number }>("/api/admin/draw", {
+      method: "POST",
+    }),
+
+  adminReset: (confirm: string) =>
+    request<{ ok: true }>("/api/admin/reset", {
+      method: "POST",
+      body: JSON.stringify({ confirm }),
+    }),
+};

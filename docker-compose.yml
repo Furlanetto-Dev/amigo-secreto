@@ -1,0 +1,23 @@
+name: amigo-secreto
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: amigosecreto
+      POSTGRES_PASSWORD: amigosecreto
+      POSTGRES_DB: amigosecreto
+      TZ: America/Sao_Paulo
+    ports:
+      - "127.0.0.1:5441:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U amigosecreto -d amigosecreto"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  db-data:
