@@ -469,9 +469,9 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                     <Avatar name={p.username} seed={p.id} size="sm" />
                     <div>
                       <p className="text-[14px] font-semibold text-ink">{p.username}</p>
-                      <p className="font-mono text-[11px] text-soft">
-                        {p.keyMode === "byok" ? "Chave própria" : "Chave automática"}
-                      </p>
+                      {p.keyMode === "byok" ? (
+                        <p className="font-mono text-[11px] text-soft">Chave própria</p>
+                      ) : null}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

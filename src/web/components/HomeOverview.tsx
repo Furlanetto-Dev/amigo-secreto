@@ -109,7 +109,7 @@ export function HomeOverview({
           </div>
 
           <div className="rounded-lg border border-line bg-surface/60 px-4 py-3 font-mono text-[12px] text-soft">
-            Sua chave pública ({me.user.keyMode === "byok" ? "própria" : "automática"}):{" "}
+            Sua chave pública{me.user.keyMode === "byok" ? " (própria)" : ""}:{" "}
             <span className="text-ink">{me.user.publicKeyFingerprint}</span>
           </div>
         </div>
@@ -245,7 +245,6 @@ export function HomeOverview({
                     <Badge tone={p.hasDraftProfile ? "ok" : "neutral"}>
                       {p.hasDraftProfile ? "Endereço pré-salvo" : "Sem endereço"}
                     </Badge>
-                    <Badge>{p.keyMode === "byok" ? "Chave própria" : "Chave automática"}</Badge>
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-center gap-1.5">
