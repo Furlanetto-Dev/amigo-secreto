@@ -56,11 +56,15 @@ terraform apply
 
 ## Conta restrita no Dokploy para auditoria
 
-Para que os participantes possam verificar que o container rodando em produção corresponde ao código do repositório sem vazar a tabela `draws` (quem tirou quem) nem o chat:
+O próprio `infra/main.tf` já cria a conta `Member` restrita (`dokploy_user.auditor` + `dokploy_user_permissions.auditor`) com acesso **apenas** ao projeto `amigo-secreto` e **apenas** à aplicação `amigo-secreto` (sem acesso ao `amigo-secreto-db`, sem Docker/Traefik/API/SSH/Git e sem criar ou deletar serviços).
 
-1. No painel do Dokploy, acesse **Settings -> Users -> Invite User** e crie uma conta de membro (`Member`).
-2. Na edição de permissões desse usuário (**Permissions**):
-   - Habilite acesso **somente ao projeto `amigo-secreto`**.
-   - Selecione **apenas a aplicação `amigo-secreto`** (para visualizar repositório, branch, commits/deployments e logs).
-   - **Deixe desmarcado** o serviço `amigo-secreto-db` (Postgres), criação/remoção de serviços, acesso a Docker/Traefik e edição de variáveis de ambiente.
-3. No próprio site, o selo **E2EE** no topo exibe o hash do commit deployado (`/api/build-meta`, gravado via `SOURCE_COMMIT` no build Docker), permitindo conferir contra o GitHub.
+Após `terraform apply`, pegue as credenciais para passar ao grupo:
+
+```bash
+cd infra
+terraform output dokploy_panel
+terraform output auditor_email
+terraform output -raw auditor_password
+```
+
+No próprio site, o selo **E2EE** no topo exibe o hash do commit deployado (`/api/build-meta`, gravado via `SOURCE_COMMIT` no build Docker), permitindo conferir contra o GitHub.

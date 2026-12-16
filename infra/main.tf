@@ -4,7 +4,7 @@ terraform {
   required_providers {
     dokploy = {
       source  = "vanillauys/dokploy"
-      version = "~> 1.10"
+      version = "~> 1.13"
     }
     random = {
       source  = "hashicorp/random"
@@ -112,6 +112,49 @@ resource "dokploy_domain" "app" {
   depends_on = [hostinger_dns_record.app]
 }
 
+# Conta restrita no Dokploy para os participantes auditarem a aplicacao (sem acesso ao Postgres)
+resource "random_password" "auditor" {
+  length  = 24
+  special = false
+}
+
+resource "dokploy_user" "auditor" {
+  email    = var.auditor_email
+  role     = "member"
+  password = random_password.auditor.result
+}
+
+resource "dokploy_user_permissions" "auditor" {
+  user_id                  = dokploy_user.auditor.id
+  accessed_projects        = [dokploy_project.amigo_secreto.id]
+  accessed_environments    = [dokploy_project.amigo_secreto.production_environment_id]
+  accessed_services        = [dokploy_application.app.id]
+  can_create_projects      = false
+  can_delete_projects      = false
+  can_create_environments  = false
+  can_delete_environments  = false
+  can_create_services      = false
+  can_delete_services      = false
+  can_access_docker        = false
+  can_access_traefik_files = false
+  can_access_api           = false
+  can_access_ssh_keys      = false
+  can_access_git_providers = false
+}
+
 output "urls" {
   value = [for subdomain in sort(tolist(var.subdomains)) : "https://${subdomain}.${var.dns_zone}"]
+}
+
+output "dokploy_panel" {
+  value = var.dokploy_endpoint
+}
+
+output "auditor_email" {
+  value = dokploy_user.auditor.email
+}
+
+output "auditor_password" {
+  value     = random_password.auditor.result
+  sensitive = true
 }

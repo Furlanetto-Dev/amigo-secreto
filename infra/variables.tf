@@ -53,3 +53,9 @@ variable "admin_password_hash" {
   type        = string
   sensitive   = true
 }
+
+variable "auditor_email" {
+  description = "Email da conta restrita no Dokploy para auditoria dos participantes."
+  type        = string
+  default     = "auditoria@amigosecreto.furlanetto.me"
+}
