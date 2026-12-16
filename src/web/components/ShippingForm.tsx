@@ -31,16 +31,6 @@ function formatCep(value: string): string {
   return digits;
 }
 
-function formatPhone(value: string): string {
-  const digits = value.replace(/\D/g, "").slice(0, 11);
-  if (digits.length <= 2) return digits;
-  if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
-  if (digits.length <= 10) {
-    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
-  }
-  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
-}
-
 interface CepAddress {
   rua: string;
   bairro: string;
@@ -141,7 +131,6 @@ export function ShippingForm({
   const [uf, setUf] = useState("");
   const [referencia, setReferencia] = useState("");
   const [nomeCompleto, setNomeCompleto] = useState("");
-  const [telefone, setTelefone] = useState("");
   const [tamanhoRoupa, setTamanhoRoupa] = useState("");
   const [tamanhoCalcado, setTamanhoCalcado] = useState("");
   const [observacaoEnvio, setObservacaoEnvio] = useState("");
@@ -197,7 +186,6 @@ export function ShippingForm({
         setUf(data.uf);
         setReferencia(data.referencia);
         setNomeCompleto(data.nomeCompleto);
-        setTelefone(formatPhone(data.telefone));
         setTamanhoRoupa(data.tamanhoRoupa);
         setTamanhoCalcado(data.tamanhoCalcado);
         setObservacaoEnvio(data.observacaoEnvio);
@@ -301,7 +289,6 @@ export function ShippingForm({
       uf: uf.toUpperCase(),
       referencia,
       nomeCompleto,
-      telefone,
       tamanhoRoupa,
       tamanhoCalcado,
       observacaoEnvio,
@@ -638,40 +625,17 @@ export function ShippingForm({
         <hr className="border-line" />
 
         <div className="space-y-4">
-          <div>
-            <p className="type-label text-soft">Dados de quem vai receber</p>
-            <p className="mt-1 text-[13px] text-soft">
-              Usado apenas caso haja algum problema na entrega.
-            </p>
-          </div>
+          <p className="type-label text-soft">Dados de quem vai receber</p>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Nome completo" error={fieldErrors.nomeCompleto}>
-              <input
-                type="text"
-                value={nomeCompleto}
-                onChange={(e) => setNomeCompleto(e.target.value)}
-                placeholder="Nome e sobrenome"
-                className={inputClass}
-              />
-            </Field>
-
-            <Field label="Telefone de contato" error={fieldErrors.telefone}>
-              <div className="flex overflow-hidden rounded-md border border-line-hi bg-surface focus-within:border-ink">
-                <span className="flex items-center border-r border-line-hi px-3 font-mono text-[13px] text-soft select-none">
-                  BR +55
-                </span>
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  value={telefone}
-                  onChange={(e) => setTelefone(formatPhone(e.target.value))}
-                  placeholder="(11) 96123-4567"
-                  className="h-11 w-full bg-transparent px-3 text-[15px] text-ink placeholder:text-faint focus:outline-none"
-                />
-              </div>
-            </Field>
-          </div>
+          <Field label="Nome completo" error={fieldErrors.nomeCompleto}>
+            <input
+              type="text"
+              value={nomeCompleto}
+              onChange={(e) => setNomeCompleto(e.target.value)}
+              placeholder="Nome e sobrenome"
+              className={inputClass}
+            />
+          </Field>
         </div>
 
         <hr className="border-line" />

@@ -28,7 +28,6 @@ describe("E2EE hybrid crypto (RSA-OAEP-256 + AES-256-GCM)", () => {
       uf: "SP",
       referencia: "Entre ruas, portão preto, não tem campainha.",
       nomeCompleto: "João da Silva",
-      telefone: "11961234567",
       tamanhoRoupa: "G",
       tamanhoCalcado: "42",
       observacaoEnvio: "Deixar na portaria 24h.",

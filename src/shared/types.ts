@@ -32,7 +32,6 @@ export interface ShippingProfilePayload {
   uf: string;
   referencia: string;
   nomeCompleto: string;
-  telefone: string;
   tamanhoRoupa: string;
   tamanhoCalcado: string;
   observacaoEnvio: string;

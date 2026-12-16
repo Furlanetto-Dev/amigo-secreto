@@ -136,14 +136,6 @@ export const shippingProfileSchema = z
         (v) => v.split(/\s+/).filter(Boolean).length >= 2,
         "Você deve inserir nome e sobrenome.",
       ),
-    telefone: z
-      .string()
-      .trim()
-      .transform((s) => s.replace(/\D/g, ""))
-      .refine(
-        (s) => s.length === 10 || s.length === 11,
-        "Você deve inserir um número de telefone válido com DDD.",
-      ),
     tamanhoRoupa: z.string().trim().min(1, "Informe o tamanho de roupa.").max(40),
     tamanhoCalcado: z.string().trim().min(1, "Informe o tamanho de calçado.").max(40),
     observacaoEnvio: z.string().trim().max(500),

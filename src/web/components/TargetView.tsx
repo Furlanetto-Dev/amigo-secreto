@@ -26,13 +26,6 @@ function formatCepDisplay(cep: string): string {
   return d.length === 8 ? `${d.slice(0, 5)}-${d.slice(5)}` : cep;
 }
 
-function formatPhoneDisplay(phone: string): string {
-  const d = phone.replace(/\D/g, "");
-  if (d.length === 11) return `+55 (${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
-  if (d.length === 10) return `+55 (${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
-  return `+55 ${phone}`;
-}
-
 const BURST_PARTICLES = Array.from({ length: 18 }, (_, i) => {
   const angle = (i / 18) * Math.PI * 2;
   const radius = 84 + (i % 3) * 28;
@@ -241,7 +234,6 @@ export function TargetView({ me }: { me: MeResponse }) {
     if (!decrypted) return;
     const lines = [
       `Destinatário: ${decrypted.nomeCompleto}`,
-      `Telefone: ${formatPhoneDisplay(decrypted.telefone)}`,
       `Endereço: ${decrypted.rua}, ${decrypted.semNumero ? "S/N" : decrypted.numero}${decrypted.complemento ? ` (${decrypted.complemento})` : ""}`,
       [decrypted.bairro, decrypted.cidade, decrypted.uf].filter(Boolean).join(" / "),
       `CEP: ${formatCepDisplay(decrypted.cep)}`,
@@ -399,9 +391,6 @@ export function TargetView({ me }: { me: MeResponse }) {
             <div className="rounded-lg border border-line bg-surface/60 p-4">
               <p className="type-label text-soft">Quem vai receber</p>
               <p className="mt-2 text-[15px] font-semibold text-ink">{decrypted.nomeCompleto}</p>
-              <p className="mt-1 font-mono text-[13px] text-soft">
-                {formatPhoneDisplay(decrypted.telefone)}
-              </p>
             </div>
 
             <div className="rounded-lg border border-line bg-surface/60 p-4">
