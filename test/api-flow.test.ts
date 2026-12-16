@@ -250,6 +250,12 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
       expect(meData.target).not.toBeNull();
       expect(meData.target!.username).not.toBe(u.name);
       expect(meData.secretSantaPublicKeyPem).toContain("-----BEGIN PUBLIC KEY-----");
+      // Garante que a API NUNCA expõe publicKeyFingerprint/publicKeyPem de outros participantes
+      for (const participant of meData.participants) {
+        expect("publicKeyFingerprint" in participant).toBe(false);
+        expect("publicKeyPem" in participant).toBe(false);
+      }
+      expect("publicKeyFingerprint" in meData.target!).toBe(false);
       meMap.set(u.name, meData);
 
       const shipping: ShippingProfilePayload = {

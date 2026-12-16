@@ -470,8 +470,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                     <div>
                       <p className="text-[14px] font-semibold text-ink">{p.username}</p>
                       <p className="font-mono text-[11px] text-soft">
-                        {p.keyMode === "byok" ? "Chave própria" : "Chave automática"} ·{" "}
-                        {p.publicKeyFingerprint}
+                        {p.keyMode === "byok" ? "Chave própria" : "Chave automática"}
                       </p>
                     </div>
                   </div>

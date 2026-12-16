@@ -277,7 +277,8 @@ export function AuthScreen({
                   <div className="space-y-2.5">
                     <p className="text-[12px] text-soft">
                       Cole apenas sua <strong className="text-ink">chave pública RSA (PEM)</strong>.
-                      Sua chave privada nunca será enviada ao servidor.
+                      Sua chave privada nunca será enviada ao servidor. Não compartilhe sua chave
+                      pública com o grupo para não revelar quem você tirou.
                     </p>
                     <div className="rounded-md border border-line bg-canvas p-2.5">
                       <div className="mb-1 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-soft">

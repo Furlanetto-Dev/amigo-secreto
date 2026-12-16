@@ -245,9 +245,7 @@ export function HomeOverview({
                     <Badge tone={p.hasDraftProfile ? "ok" : "neutral"}>
                       {p.hasDraftProfile ? "Endereço pré-salvo" : "Sem endereço"}
                     </Badge>
-                    <span className="hidden font-mono text-[11px] text-soft sm:inline">
-                      {p.publicKeyFingerprint}
-                    </span>
+                    <Badge>{p.keyMode === "byok" ? "Chave própria" : "Chave automática"}</Badge>
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-center gap-1.5">

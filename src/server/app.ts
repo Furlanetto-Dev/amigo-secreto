@@ -84,7 +84,6 @@ async function listPublicParticipants(db: AppDb): Promise<PublicParticipant[]> {
       id: users.id,
       username: users.username,
       keyMode: users.keyMode,
-      publicKeyFingerprint: users.publicKeyFingerprint,
       draftEncryptedProfile: users.draftEncryptedProfile,
       encryptedProfile: users.encryptedProfile,
       giftSentStatus: users.giftSentStatus,
@@ -98,7 +97,6 @@ async function listPublicParticipants(db: AppDb): Promise<PublicParticipant[]> {
     id: r.id,
     username: r.username,
     keyMode: r.keyMode,
-    publicKeyFingerprint: r.publicKeyFingerprint,
     hasDraftProfile: r.draftEncryptedProfile !== null,
     hasSubmittedProfile: r.encryptedProfile !== null,
     giftSentStatus: r.giftSentStatus,
@@ -380,7 +378,6 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
           .select({
             id: users.id,
             username: users.username,
-            publicKeyFingerprint: users.publicKeyFingerprint,
             encryptedProfile: users.encryptedProfile,
             profileUpdatedAt: users.profileUpdatedAt,
           })
@@ -392,7 +389,6 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
           target = {
             id: receiver.id,
             username: receiver.username,
-            publicKeyFingerprint: receiver.publicKeyFingerprint,
             hasSubmittedProfile: receiver.encryptedProfile !== null,
             encryptedProfile: receiver.encryptedProfile,
             profileUpdatedAt: receiver.profileUpdatedAt?.toISOString() ?? null,

@@ -43,7 +43,6 @@ export interface PublicParticipant {
   id: string;
   username: string;
   keyMode: KeyMode;
-  publicKeyFingerprint: string;
   hasDraftProfile: boolean;
   hasSubmittedProfile: boolean;
   giftSentStatus: GiftSentStatus;
@@ -54,7 +53,6 @@ export interface PublicParticipant {
 export interface TargetInfo {
   id: string;
   username: string;
-  publicKeyFingerprint: string;
   hasSubmittedProfile: boolean;
   encryptedProfile: EncryptedEnvelope | null;
   profileUpdatedAt: string | null;
