@@ -44,10 +44,10 @@ export function RulesTab({ revealAt }: { revealAt: string | null }) {
     },
     {
       icon: CalendarClock,
-      label: "Prazo de envio",
-      title: "Máximo de 2 dias após o sorteio",
+      label: "Prazo para pedir",
+      title: "Pedir até 4 de janeiro",
       description:
-        "Após o sorteio e o preenchimento do endereço, você tem até 2 dias para comprar e despachar o presente para garantir que chegue a tempo.",
+        "Você pode comprar e enviar o presente no Mercado Livre até o dia 04/01 para garantir que chegue a tempo do amigo secreto em janeiro.",
     },
     {
       icon: PackageOpen,
