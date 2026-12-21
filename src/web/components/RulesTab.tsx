@@ -45,9 +45,9 @@ export function RulesTab({ revealAt }: { revealAt: string | null }) {
     {
       icon: CalendarClock,
       label: "Prazo para pedir",
-      title: "Pedir até 4 de janeiro",
+      title: "Pedir até 1 de janeiro",
       description:
-        "Você pode comprar e enviar o presente no Mercado Livre até o dia 04/01 para garantir que chegue a tempo do amigo secreto em janeiro.",
+        "Você pode comprar e enviar o presente no Mercado Livre até o dia 01/01 para garantir que chegue a tempo do amigo secreto em janeiro.",
     },
     {
       icon: PackageOpen,

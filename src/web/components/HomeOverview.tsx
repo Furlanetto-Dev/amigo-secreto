@@ -78,6 +78,29 @@ export function HomeOverview({
         />
       )}
 
+      {me.phase === "drawn" &&
+      !me.user.hasSubmittedProfile &&
+      me.user.draftEncryptedProfile ? (
+        <div
+          className={`${cardClass} flex flex-wrap items-center justify-between gap-3 border-warn/40 bg-warn/10 px-5 py-4`}
+        >
+          <div className="space-y-0.5 text-[13px]">
+            <p className="font-semibold text-ink">
+              Seu endereço pré-salvo precisa de 1 confirmação para ser entregue
+            </p>
+            <p className="text-soft">
+              Como você abriu em uma nova sessão após o sorteio, confirme sua senha em{" "}
+              <strong className="text-ink">Meus dados</strong> (ou ao abrir{" "}
+              <strong className="text-ink">Quem eu tirei</strong>) para o navegador re-criptografar
+              seu rascunho para quem te tirou.
+            </p>
+          </div>
+          <Button variant="primary" size="sm" onClick={() => onGoToTab("shipping")}>
+            Confirmar envio agora
+          </Button>
+        </div>
+      ) : null}
+
       {me.phase === "open" ? (
         <div className={`${cardClass} space-y-4 p-6`}>
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -248,9 +271,13 @@ export function HomeOverview({
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone={p.hasSubmittedProfile ? "neutral" : "warn"}>
-                      {p.hasSubmittedProfile ? "Endereço OK" : "Sem endereço"}
-                    </Badge>
+                    {p.hasSubmittedProfile ? (
+                      <Badge tone="ok">Endereço OK</Badge>
+                    ) : p.hasDraftProfile ? (
+                      <Badge tone="warn">Aguardando confirmar</Badge>
+                    ) : (
+                      <Badge tone="warn">Sem endereço</Badge>
+                    )}
                     {sentLabel ? (
                       <Badge tone={p.giftSentStatus === "sent" ? "ok" : "neutral"}>
                         {sentLabel}

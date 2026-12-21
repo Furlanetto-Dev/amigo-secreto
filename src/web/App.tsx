@@ -116,11 +116,12 @@ export function App() {
           const wasOpen = prevPhaseRef.current === "open";
           prevPhaseRef.current = meData.phase;
 
-          // Tenta entregar rascunho automaticamente se acabou de entrar na fase drawn
+          // Tenta entregar rascunho automaticamente se acabou de entrar na fase drawn e a chave ja esta destrancada nesta aba
           if (
             meData.phase === "drawn" &&
             !meData.user.hasSubmittedProfile &&
             meData.user.draftEncryptedProfile &&
+            Boolean(loadSessionWrapKey()) &&
             !autoForwardAttemptedRef.current
           ) {
             autoForwardAttemptedRef.current = true;
@@ -355,7 +356,15 @@ export function App() {
           />
         ) : null}
 
-        {activeTab === "target" && me.phase === "drawn" ? <TargetView me={me} /> : null}
+        {activeTab === "target" && me.phase === "drawn" ? (
+          <TargetView
+            me={me}
+            onKeyUnlocked={() => {
+              autoForwardAttemptedRef.current = false;
+              void refreshState(true);
+            }}
+          />
+        ) : null}
 
         {activeTab === "shipping" && me.phase === "open" ? (
           <ShippingForm

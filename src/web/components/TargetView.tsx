@@ -59,7 +59,13 @@ function markRevealed(userId: string, drawnAt: string | null): void {
   }
 }
 
-export function TargetView({ me }: { me: MeResponse }) {
+export function TargetView({
+  me,
+  onKeyUnlocked,
+}: {
+  me: MeResponse;
+  onKeyUnlocked?: () => void;
+}) {
   const target = me.target;
   const [stage, setStage] = useState<"sealed" | "rolling" | "revealed">(() =>
     hasAlreadyRevealed(me.user.id, me.drawnAt) ? "revealed" : "sealed",
@@ -196,6 +202,7 @@ export function TargetView({ me }: { me: MeResponse }) {
       saveSessionWrapKey(b64);
       setDecrypted(data);
       setUnlockPassword("");
+      onKeyUnlocked?.();
     } catch {
       setDecryptError("Senha incorreta para destrancar sua chave privada.");
     } finally {
