@@ -1,5 +1,5 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { CheckCircle2, ExternalLink, KeyRound, Lock, Search, ShieldCheck, Upload } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { CheckCircle2, ExternalLink, Eye, KeyRound, Lock, Search, ShieldCheck, Upload } from "lucide-react";
 import {
   decryptEnvelope,
   deriveClientSecrets,
@@ -149,6 +149,17 @@ export function ShippingForm({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedJustNow, setSavedJustNow] = useState(false);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [autoUnlocking, setAutoUnlocking] = useState(() =>
+    Boolean(draftEnvelope && keyMode === "managed" && encryptedPrivateKey && loadSessionWrapKey()),
+  );
+  const [showEmptyOverrideForm, setShowEmptyOverrideForm] = useState(false);
+
+  // Desbloqueio local para visualizar/editar rascunho ja salvo em nova aba
+  const [unlockPassword, setUnlockPassword] = useState("");
+  const [unlockPem, setUnlockPem] = useState("");
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
 
   // Re-criptografia manual de rascunho salvo antes do sorteio (quando a chave nao esta em memoria)
   const [reencryptPassword, setReencryptPassword] = useState("");
@@ -156,7 +167,26 @@ export function ShippingForm({
   const [reencryptBusy, setReencryptBusy] = useState(false);
   const [reencryptError, setReencryptError] = useState<string | null>(null);
 
-  // Em modo draft (antes do sorteio), se o usuario ja salvou rascunho e a chave estiver destrancada, preenche os campos para facilitar edicao
+  const applyPayloadToForm = useCallback((data: ShippingProfilePayload) => {
+    prefilledFromDraftRef.current = true;
+    setCep(formatCep(data.cep));
+    lastFetchedCepRef.current = data.cep.replace(/\D/g, "");
+    setRua(data.rua);
+    setNumero(data.semNumero ? "" : data.numero);
+    setSemNumero(data.semNumero);
+    setComplemento(data.complemento);
+    setBairro(data.bairro);
+    setCidade(data.cidade);
+    setUf(data.uf);
+    setReferencia(data.referencia);
+    setNomeCompleto(data.nomeCompleto);
+    setTamanhoRoupa(data.tamanhoRoupa);
+    setTamanhoCalcado(data.tamanhoCalcado);
+    setObservacaoEnvio(data.observacaoEnvio);
+    setDraftLoaded(true);
+  }, []);
+
+  // Se o usuario ja salvou rascunho e a chave estiver destrancada nesta aba, preenche os campos automaticamente
   useEffect(() => {
     if (
       prefilledFromDraftRef.current ||
@@ -167,7 +197,10 @@ export function ShippingForm({
       return;
     }
     const wrapB64 = loadSessionWrapKey();
-    if (!wrapB64) return;
+    if (!wrapB64) {
+      setAutoUnlocking(false);
+      return;
+    }
 
     let cancelled = false;
     async function prefill() {
@@ -176,30 +209,50 @@ export function ShippingForm({
         const privPem = await unwrapPrivateKeyPem(encryptedPrivateKey!, wrapKey);
         const data = await decryptEnvelope<ShippingProfilePayload>(draftEnvelope!, privPem);
         if (cancelled) return;
-        prefilledFromDraftRef.current = true;
-        setCep(formatCep(data.cep));
-        lastFetchedCepRef.current = data.cep.replace(/\D/g, "");
-        setRua(data.rua);
-        setNumero(data.semNumero ? "" : data.numero);
-        setSemNumero(data.semNumero);
-        setComplemento(data.complemento);
-        setBairro(data.bairro);
-        setCidade(data.cidade);
-        setUf(data.uf);
-        setReferencia(data.referencia);
-        setNomeCompleto(data.nomeCompleto);
-        setTamanhoRoupa(data.tamanhoRoupa);
-        setTamanhoCalcado(data.tamanhoCalcado);
-        setObservacaoEnvio(data.observacaoEnvio);
+        applyPayloadToForm(data);
       } catch {
-        // ignora se nao conseguir abrir o rascunho
+        // ignora se nao conseguir abrir o rascunho; o card de desbloqueio fica disponivel
+      } finally {
+        if (!cancelled) setAutoUnlocking(false);
       }
     }
     void prefill();
     return () => {
       cancelled = true;
     };
-  }, [draftEnvelope, encryptedPrivateKey, keyMode]);
+  }, [applyPayloadToForm, draftEnvelope, encryptedPrivateKey, keyMode]);
+
+  async function handleUnlockSavedDraft(e: FormEvent) {
+    e.preventDefault();
+    if (!draftEnvelope) return;
+    setUnlockBusy(true);
+    setUnlockError(null);
+    try {
+      let privPem: string;
+      if (keyMode === "managed") {
+        if (!encryptedPrivateKey) throw new Error("Chave privada cifrada indisponível.");
+        const secrets = await deriveClientSecrets(unlockPassword, "unused", keyWrapSalt);
+        privPem = await unwrapPrivateKeyPem(encryptedPrivateKey, secrets.keyWrapKey);
+        const b64 = await exportKeyWrapKeyBase64(secrets.keyWrapKey);
+        saveSessionWrapKey(b64);
+      } else {
+        privPem = unlockPem;
+      }
+
+      const payload = await decryptEnvelope<ShippingProfilePayload>(draftEnvelope, privPem);
+      applyPayloadToForm(payload);
+      setUnlockPassword("");
+      setUnlockPem("");
+    } catch {
+      setUnlockError(
+        keyMode === "managed"
+          ? "Senha incorreta para destrancar seu endereço salvo."
+          : "Chave privada PEM inválida para abrir seu endereço salvo.",
+      );
+    } finally {
+      setUnlockBusy(false);
+    }
+  }
 
   async function handleReencryptDraft(e: FormEvent) {
     e.preventDefault();
@@ -224,6 +277,7 @@ export function ShippingForm({
         recipientPublicKeyPem,
       );
       await api.saveEncryptedProfile(finalEnvelope);
+      applyPayloadToForm(payload);
       setReencryptPassword("");
       setReencryptPem("");
       setSavedJustNow(true);
@@ -322,6 +376,8 @@ export function ShippingForm({
           api.saveDraftProfile(selfCopy),
         ]);
       }
+      setDraftLoaded(true);
+      setShowEmptyOverrideForm(false);
       setSavedJustNow(true);
       onSaved();
     } catch (err) {
@@ -333,6 +389,12 @@ export function ShippingForm({
 
   const showPendingDraftForward =
     mode === "final" && Boolean(draftEnvelope) && !alreadySubmitted;
+
+  const showLockedSavedCard =
+    alreadySubmitted && !draftLoaded && !autoUnlocking && !showEmptyOverrideForm;
+
+  const shouldShowForm =
+    !autoUnlocking && !showLockedSavedCard && (!showPendingDraftForward || showEmptyOverrideForm);
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -358,7 +420,7 @@ export function ShippingForm({
         {alreadySubmitted ? (
           <Badge tone="ok">
             <CheckCircle2 className="h-3 w-3" />
-            {mode === "draft" ? "Rascunho salvo" : "Dados enviados"}
+            {mode === "draft" ? "Endereço salvo" : "Dados enviados"}
           </Badge>
         ) : (
           <Badge tone="warn">Pendente</Badge>
@@ -424,43 +486,164 @@ export function ShippingForm({
             </Field>
           )}
 
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={
-              reencryptBusy ||
-              (keyMode === "managed" ? !reencryptPassword : !reencryptPem.trim())
-            }
-          >
-            {reencryptBusy
-              ? "Re-criptografando..."
-              : "Confirmar e enviar meu rascunho agora"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={
+                reencryptBusy ||
+                (keyMode === "managed" ? !reencryptPassword : !reencryptPem.trim())
+              }
+            >
+              {reencryptBusy
+                ? "Re-criptografando..."
+                : "Confirmar e enviar meu rascunho agora"}
+            </Button>
+            {!showEmptyOverrideForm ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowEmptyOverrideForm(true)}
+              >
+                Ou preencher um novo endereço do zero
+              </Button>
+            ) : null}
+          </div>
         </form>
       ) : null}
 
-      {alreadySubmitted ? (
-        <div className="rounded-xl border border-line bg-surface/60 px-4 py-3 text-[13px] text-soft">
-          {mode === "draft" ? (
-            <>
-              Rascunho criptografado salvo
-              {profileUpdatedAt
-                ? ` em ${new Date(profileUpdatedAt).toLocaleString("pt-BR")}`
-                : ""}
-              . Você pode editar e salvar novamente quando quiser antes do sorteio.
-            </>
+      {autoUnlocking ? (
+        <div className={`${cardClass} p-6 text-center text-[14px] text-soft`}>
+          Carregando seu endereço salvo...
+        </div>
+      ) : null}
+
+      {showLockedSavedCard ? (
+        <div className={`${cardClass} space-y-4 border-ok/35 bg-ok/5 p-6`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 text-ink">
+              <CheckCircle2 className="h-5 w-5 text-ok" />
+              <h3 className="type-heading-sm">
+                Seus dados já estão salvos e criptografados
+              </h3>
+            </div>
+            {profileUpdatedAt ? (
+              <span className="font-mono text-[11px] text-soft">
+                Salvo em {new Date(profileUpdatedAt).toLocaleString("pt-BR")}
+              </span>
+            ) : null}
+          </div>
+
+          {draftEnvelope ? (
+            <form onSubmit={handleUnlockSavedDraft} className="space-y-4">
+              <p className="text-[13px] text-soft">
+                Por segurança, seu endereço fica trancado quando você abre uma nova aba ou reabre o
+                navegador (por isso o formulário não aparece aberto). Digite sua{" "}
+                {keyMode === "managed" ? "senha de login" : "chave privada PEM"} para visualizar ou
+                editar o endereço salvo localmente.
+              </p>
+
+              {keyMode === "managed" ? (
+                <Field label="Sua senha de login" error={unlockError ?? undefined}>
+                  <input
+                    type="password"
+                    value={unlockPassword}
+                    onChange={(e) => setUnlockPassword(e.target.value)}
+                    placeholder="Sua senha"
+                    required
+                    className={inputClass}
+                  />
+                </Field>
+              ) : (
+                <Field
+                  label="Sua chave privada PEM"
+                  error={unlockError ?? undefined}
+                  right={
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-soft hover:text-ink">
+                      <Upload className="h-3 w-3" />
+                      Carregar .pem
+                      <input
+                        type="file"
+                        accept=".pem,.key,.txt"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (file) setUnlockPem(await file.text());
+                        }}
+                      />
+                    </label>
+                  }
+                >
+                  <textarea
+                    rows={4}
+                    value={unlockPem}
+                    onChange={(e) => setUnlockPem(e.target.value)}
+                    placeholder={"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"}
+                    required
+                    className={`${textareaClass} font-mono text-[11px]`}
+                  />
+                </Field>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={
+                    unlockBusy ||
+                    (keyMode === "managed" ? !unlockPassword : !unlockPem.trim())
+                  }
+                >
+                  <Eye className="h-4 w-4" />
+                  {unlockBusy ? "Destrancando..." : "Ver / editar meu endereço salvo"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowEmptyOverrideForm(true)}
+                >
+                  Preencher outro endereço do zero
+                </Button>
+              </div>
+            </form>
           ) : (
-            <>
-              Seus dados já foram salvos criptografados para quem te tirou
-              {profileUpdatedAt
-                ? ` em ${new Date(profileUpdatedAt).toLocaleString("pt-BR")}`
-                : ""}
-              . Você pode editar qualquer campo abaixo e salvar novamente quando precisar.
-            </>
+            <div className="space-y-3">
+              <p className="text-[13px] text-soft">
+                Seus dados já foram criptografados e enviados para quem te tirou. Se precisar
+                alterar algum campo, clique abaixo para preencher novamente e salvar por cima.
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setShowEmptyOverrideForm(true)}
+              >
+                Sobrescrever com novo endereço
+              </Button>
+            </div>
           )}
         </div>
       ) : null}
 
+      {alreadySubmitted && shouldShowForm ? (
+        <div className="flex items-center gap-2 rounded-xl border border-ok/30 bg-ok/10 px-4 py-3 text-[13px] text-ok">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>
+            {draftLoaded
+              ? "Endereço salvo carregado abaixo"
+              : mode === "draft"
+                ? "Rascunho criptografado salvo"
+                : "Seus dados já foram enviados criptografados"}
+            {profileUpdatedAt
+              ? ` (${new Date(profileUpdatedAt).toLocaleString("pt-BR")})`
+              : ""}
+            . Altere qualquer campo e salve novamente se precisar.
+          </span>
+        </div>
+      ) : null}
+
+      {shouldShowForm ? (
       <form onSubmit={handleSubmit} className={`${cardClass} space-y-6 p-6`}>
         <div className="space-y-4">
           <p className="type-label text-soft">Endereço de entrega</p>
@@ -720,6 +903,7 @@ export function ShippingForm({
           </Button>
         </div>
       </form>
+      ) : null}
     </div>
   );
 }
