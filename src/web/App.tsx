@@ -30,6 +30,7 @@ import {
   clearSessionWrapKey,
   loadSessionWrapKey,
 } from "@/web/lib/api";
+import { clearUserChatDrafts } from "@/web/lib/chatDrafts";
 
 type DashboardTab = "home" | "target" | "shipping" | "chat" | "rules";
 
@@ -187,6 +188,7 @@ export function App() {
   }, [countdownAt, me, refreshState, revealAt, route]);
 
   async function handleLogout() {
+    if (me) clearUserChatDrafts(me.user.id);
     clearSessionWrapKey();
     autoForwardAttemptedRef.current = false;
     prevPhaseRef.current = null;
@@ -422,7 +424,7 @@ export function App() {
         ) : null}
 
         {activeTab === "chat" && me.phase === "drawn" && me.target ? (
-          <AnonymousChat targetUsername={me.target.username} />
+          <AnonymousChat userId={me.user.id} targetUsername={me.target.username} />
         ) : null}
 
         {activeTab === "rules" ? <RulesTab revealAt={me.revealAt} /> : null}

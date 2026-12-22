@@ -3,6 +3,15 @@ import { AlertTriangle, Loader2, MessageSquare, Send, ShieldCheck, Sparkles, X }
 import type { ChatChannel, ChatMessageDto, ChatRiskLevel } from "@/shared/types";
 import { api, ApiError } from "@/web/lib/api";
 import {
+  loadChatDraft,
+  loadChatPreview,
+  loadLastChatChannel,
+  saveChatDraft,
+  saveChatPreview,
+  saveLastChatChannel,
+  type StoredChatPreview,
+} from "@/web/lib/chatDrafts";
+import {
   Badge,
   Button,
   cardClass,
@@ -12,33 +21,57 @@ import {
   textareaClass,
 } from "@/web/components/ui";
 
-interface AnonymizePreviewState {
-  original: string;
-  rewritten: string;
-  edited: string;
-  riskLevel: ChatRiskLevel;
-  warnings: string[];
-}
-
 const RISK_META: Record<ChatRiskLevel, { label: string; tone: "ok" | "warn" | "danger" }> = {
   low: { label: "Já estava neutro", tone: "ok" },
   medium: { label: "Estilo neutralizado", tone: "warn" },
   high: { label: "Pista pessoal removida", tone: "danger" },
 };
 
-export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
-  const [channel, setChannel] = useState<ChatChannel>("target");
+export function AnonymousChat({
+  userId,
+  targetUsername,
+}: {
+  userId: string;
+  targetUsername: string;
+}) {
+  const [channel, setChannel] = useState<ChatChannel>(() => loadLastChatChannel(userId));
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
   const [anonymizerEnabled, setAnonymizerEnabled] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => loadChatDraft(userId, loadLastChatChannel(userId)));
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
   const [sending, setSending] = useState(false);
-  const [preview, setPreview] = useState<AnonymizePreviewState | null>(null);
+  const [preview, setPreview] = useState<StoredChatPreview | null>(() =>
+    loadLastChatChannel(userId) === "target" ? loadChatPreview(userId) : null,
+  );
   const [confirmOriginal, setConfirmOriginal] = useState(false);
   const [analyzeFailedDraft, setAnalyzeFailedDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const updateDraft = useCallback(
+    (nextValue: string) => {
+      setDraft(nextValue);
+      saveChatDraft(userId, channel, nextValue);
+    },
+    [channel, userId],
+  );
+
+  const updatePreview = useCallback(
+    (
+      next:
+        | StoredChatPreview
+        | null
+        | ((curr: StoredChatPreview | null) => StoredChatPreview | null),
+    ) => {
+      setPreview((curr) => {
+        const resolved = typeof next === "function" ? next(curr) : next;
+        saveChatPreview(userId, resolved);
+        return resolved;
+      });
+    },
+    [userId],
+  );
 
   const loadMessages = useCallback(async (ch: ChatChannel, silent = false) => {
     if (!silent) setLoading(true);
@@ -77,8 +110,10 @@ export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
       try {
         const res = await api.sendChatMessage(channel, trimmed);
         setMessages((prev) => [...prev, res.message]);
-        setDraft("");
-        setPreview(null);
+        updateDraft("");
+        if (channel === "target") {
+          updatePreview(null);
+        }
         setConfirmOriginal(false);
         setAnalyzeFailedDraft(null);
       } catch (err) {
@@ -87,7 +122,7 @@ export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
         setSending(false);
       }
     },
-    [channel, sending],
+    [channel, sending, updateDraft, updatePreview],
   );
 
   async function handleSubmit(e: FormEvent) {
@@ -102,7 +137,7 @@ export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
       setAnalyzeFailedDraft(null);
       try {
         const res = await api.anonymizeTargetChatMessage(text);
-        setPreview({
+        updatePreview({
           original: res.original,
           rewritten: res.rewritten,
           edited: res.rewritten,
@@ -175,8 +210,10 @@ export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
           value={channel}
           onChange={(next) => {
             setChannel(next);
+            saveLastChatChannel(userId, next);
             setMessages([]);
-            setPreview(null);
+            setDraft(loadChatDraft(userId, next));
+            setPreview(next === "target" ? loadChatPreview(userId) : null);
             setConfirmOriginal(false);
             setAnalyzeFailedDraft(null);
             setError(null);
@@ -284,7 +321,7 @@ export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
               <button
                 type="button"
                 onClick={() => {
-                  setPreview(null);
+                  updatePreview(null);
                   setConfirmOriginal(false);
                 }}
                 disabled={sending}
@@ -342,7 +379,7 @@ export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
                   rows={3}
                   value={preview.edited}
                   onChange={(e) =>
-                    setPreview((curr) => (curr ? { ...curr, edited: e.target.value } : null))
+                    updatePreview((curr) => (curr ? { ...curr, edited: e.target.value } : null))
                   }
                   maxLength={2000}
                   disabled={sending}
@@ -390,7 +427,7 @@ export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
                   size="sm"
                   disabled={sending}
                   onClick={() => {
-                    setPreview(null);
+                    updatePreview(null);
                     setConfirmOriginal(false);
                   }}
                 >
@@ -426,7 +463,7 @@ export function AnonymousChat({ targetUsername }: { targetUsername: string }) {
               type="text"
               value={draft}
               onChange={(e) => {
-                setDraft(e.target.value);
+                updateDraft(e.target.value);
                 if (analyzeFailedDraft) setAnalyzeFailedDraft(null);
               }}
               placeholder={
