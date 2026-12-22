@@ -109,6 +109,12 @@ export const chatMessageBodySchema = z.object({
     .max(2000, "Mensagem muito longa (máximo 2000 caracteres)."),
 });
 
+export const chatAnonymizeResultSchema = z.object({
+  rewritten: z.string().trim().min(1).max(2000),
+  riskLevel: z.enum(["low", "medium", "high"]),
+  warnings: z.array(z.string().trim().min(1).max(240)).max(5),
+});
+
 export const shippingProfileSchema = z
   .object({
     cep: z

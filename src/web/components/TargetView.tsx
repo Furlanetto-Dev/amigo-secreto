@@ -361,7 +361,7 @@ export function TargetView({
             {target.hasSubmittedProfile ? (
               <Badge tone="ok">Endereço enviado</Badge>
             ) : (
-              <Badge tone="warn">Aguardando preencher endereço</Badge>
+              <Badge tone="warn">Aguardando confirmação</Badge>
             )}
             <Button
               variant="ghost"
@@ -378,8 +378,8 @@ export function TargetView({
 
       {!target.encryptedProfile ? (
         <div className={`${cardClass} p-6 text-[14px] text-soft`}>
-          <strong className="text-ink">{target.username}</strong> ainda não preencheu os dados de
-          envio. Assim que salvar, o endereço criptografado aparecerá aqui para você abrir.
+          <strong className="text-ink">{target.username}</strong> ainda não confirmou os dados de
+          envio. Assim que confirmar, o endereço criptografado aparecerá aqui para você abrir.
         </div>
       ) : decrypted ? (
         <div className={`${cardClass} space-y-5 p-6`}>

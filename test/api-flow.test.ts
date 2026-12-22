@@ -80,7 +80,16 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
       adminPasswordHash: sha256Hex(ADMIN_PASS),
       cookieSecure: false,
     };
-    app = createApp({ db: client.db, config });
+    app = createApp({
+      db: client.db,
+      config,
+      anonymizeMessage: async (message) => ({
+        original: message.trim(),
+        rewritten: "Você prefere cor escura ou clara?",
+        riskLevel: "medium",
+        warnings: ["Gírias removidas."],
+      }),
+    });
 
     await client.db.delete(chatMessages);
     await client.db.delete(draws);
@@ -308,6 +317,17 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     const targetName = mariaMe.target!.username;
     const targetSession = sessionsByUser.find((u) => u.name === targetName)!;
 
+    const mariaTargetBefore = await reqJson(app, mariaJar, "GET", "/api/chat/target");
+    expect(mariaTargetBefore.status).toBe(200);
+    expect(mariaTargetBefore.data.anonymizerEnabled).toBe(true);
+
+    const anonymizeRes = await reqJson(app, mariaJar, "POST", "/api/chat/target/anonymize", {
+      body: "eai mano kkk prefere cor escura ou clara??",
+    });
+    expect(anonymizeRes.status).toBe(200);
+    expect(anonymizeRes.data.rewritten).toBe("Você prefere cor escura ou clara?");
+    expect(anonymizeRes.data.riskLevel).toBe("medium");
+
     const sentByMaria = await reqJson(app, mariaJar, "POST", "/api/chat/target", {
       body: "Oi! Prefere cor escura ou clara?",
     });
@@ -315,6 +335,7 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
 
     const targetReadsSanta = await reqJson(app, targetSession.jar, "GET", "/api/chat/santa");
     expect(targetReadsSanta.status).toBe(200);
+    expect(targetReadsSanta.data.anonymizerEnabled).toBe(false);
     const msgs = targetReadsSanta.data.messages as ChatMessageDto[];
     expect(msgs.length).toBe(1);
     expect(msgs[0]?.body).toBe("Oi! Prefere cor escura ou clara?");

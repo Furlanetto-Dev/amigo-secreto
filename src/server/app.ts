@@ -3,6 +3,12 @@ import { extname, join, resolve } from "node:path";
 import { asc, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import {
+  AnonymizerError,
+  createGeminiAnonymizer,
+  createUserRateLimiter,
+  type AnonymizeMessageFn,
+} from "@/server/anonymizer";
+import {
   ADMIN_COOKIE,
   clearAuthCookie,
   createSessionToken,
@@ -105,10 +111,27 @@ async function listPublicParticipants(db: AppDb): Promise<PublicParticipant[]> {
   }));
 }
 
-export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: string }) {
+export function createApp(deps: {
+  db: AppDb;
+  config: AppConfig;
+  webDistDir?: string;
+  anonymizeMessage?: AnonymizeMessageFn;
+}) {
   const { db, config } = deps;
   const webDistDir = deps.webDistDir ?? resolve(process.cwd(), "dist/web");
   const buildMeta = readBuildMeta();
+  const anonymizeMessage: AnonymizeMessageFn | null =
+    deps.anonymizeMessage ??
+    (config.geminiApiKey
+      ? createGeminiAnonymizer({
+          apiKey: config.geminiApiKey,
+          model: config.geminiModel,
+        })
+      : null);
+  const anonymizeRateLimiter = createUserRateLimiter({
+    maxRequests: 20,
+    windowMs: 60_000,
+  });
 
   const app = new Hono();
 
@@ -592,8 +615,9 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
     }
 
     const state = await getEventStateRow(db);
+    const anonymizerEnabled = channel === "target" && anonymizeMessage !== null;
     if (state.phase !== "drawn") {
-      return c.json({ messages: [] });
+      return c.json({ messages: [], anonymizerEnabled });
     }
 
     const thread = await resolveChatThread(auth.user.id, channel);
@@ -615,7 +639,58 @@ export function createApp(deps: { db: AppDb; config: AppConfig; webDistDir?: str
       createdAt: row.createdAt.toISOString(),
     }));
 
-    return c.json({ messages });
+    return c.json({ messages, anonymizerEnabled });
+  });
+
+  app.post("/api/chat/target/anonymize", async (c) => {
+    const auth = await requireUser(c);
+    if (auth.error || !auth.user) return auth.error!;
+
+    const state = await getEventStateRow(db);
+    if (state.phase !== "drawn") {
+      return c.json({ error: "O chat só abre após o sorteio." }, 409);
+    }
+
+    if (!anonymizeMessage) {
+      return c.json(
+        { error: "Anonimizador por IA não está configurado neste servidor." },
+        503,
+      );
+    }
+
+    const raw = await c.req.json().catch(() => null);
+    const parsed = chatMessageBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.issues[0]?.message ?? "Mensagem inválida." }, 400);
+    }
+
+    const thread = await resolveChatThread(auth.user.id, "target");
+    if (!thread) {
+      return c.json({ error: "Conversa não encontrada." }, 404);
+    }
+
+    if (!anonymizeRateLimiter.consume(auth.user.id)) {
+      return c.json(
+        { error: "Muitas análises seguidas. Aguarde alguns segundos ou envie a original." },
+        429,
+      );
+    }
+
+    try {
+      const result = await anonymizeMessage(parsed.data.body);
+      return c.json(result, 200);
+    } catch (err) {
+      if (err instanceof AnonymizerError) {
+        return c.json({ error: err.message }, err.status as 502 | 503);
+      }
+      return c.json(
+        {
+          error:
+            "Não foi possível analisar com a IA agora. Você pode enviar a mensagem original se preferir.",
+        },
+        502,
+      );
+    }
   });
 
   app.post("/api/chat/:channel", async (c) => {

@@ -7,6 +7,8 @@ export interface AppConfig {
   sitePasswordHash: string;
   adminPasswordHash: string;
   cookieSecure: boolean;
+  geminiApiKey?: string;
+  geminiModel?: string;
 }
 
 function normalizePasswordHash(hashEnv: string | undefined, plainEnv: string | undefined, name: string): string {
@@ -51,5 +53,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       "ADMIN_PASSWORD",
     ),
     cookieSecure,
+    geminiApiKey: env.GEMINI_API_KEY?.trim() || undefined,
+    geminiModel: env.GEMINI_MODEL?.trim() || undefined,
   };
 }

@@ -1,5 +1,6 @@
 import type {
   BuildMeta,
+  ChatAnonymizeResponse,
   ChatChannel,
   ChatMessageDto,
   EncryptedEnvelope,
@@ -138,7 +139,13 @@ export const api = {
     }),
 
   getChat: (channel: ChatChannel) =>
-    request<{ messages: ChatMessageDto[] }>(`/api/chat/${channel}`),
+    request<{ messages: ChatMessageDto[]; anonymizerEnabled?: boolean }>(`/api/chat/${channel}`),
+
+  anonymizeTargetChatMessage: (body: string) =>
+    request<ChatAnonymizeResponse>("/api/chat/target/anonymize", {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    }),
 
   sendChatMessage: (channel: ChatChannel, body: string) =>
     request<{ message: ChatMessageDto }>(`/api/chat/${channel}`, {

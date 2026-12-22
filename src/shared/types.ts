@@ -2,6 +2,7 @@ export type EventPhase = "open" | "drawn";
 export type KeyMode = "managed" | "byok";
 export type ChatSenderRole = "giver" | "receiver";
 export type ChatChannel = "target" | "santa";
+export type ChatRiskLevel = "low" | "medium" | "high";
 export type GiftSentStatus = "none" | "choosing" | "bought" | "sent";
 
 export interface EncryptedPrivateKeyBlob {
@@ -89,6 +90,13 @@ export interface ChatMessageDto {
   isMine: boolean;
   body: string;
   createdAt: string;
+}
+
+export interface ChatAnonymizeResponse {
+  original: string;
+  rewritten: string;
+  riskLevel: ChatRiskLevel;
+  warnings: string[];
 }
 
 export interface BuildMeta {
