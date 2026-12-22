@@ -104,6 +104,7 @@ export function ShippingForm({
   recipientPublicKeyPem,
   recipientFingerprint,
   alreadySubmitted,
+  needsReencrypt = false,
   profileUpdatedAt,
   draftEnvelope,
   keyMode,
@@ -116,6 +117,7 @@ export function ShippingForm({
   recipientPublicKeyPem: string;
   recipientFingerprint: string;
   alreadySubmitted: boolean;
+  needsReencrypt?: boolean;
   profileUpdatedAt: string | null;
   draftEnvelope: EncryptedEnvelope | null;
   keyMode: KeyMode;
@@ -388,10 +390,15 @@ export function ShippingForm({
   }
 
   const showPendingDraftForward =
-    mode === "final" && Boolean(draftEnvelope) && !alreadySubmitted;
+    mode === "final" && Boolean(draftEnvelope) && (!alreadySubmitted || needsReencrypt);
 
   const showLockedSavedCard =
-    alreadySubmitted && !draftLoaded && !autoUnlocking && !showEmptyOverrideForm;
+    alreadySubmitted &&
+    !needsReencrypt &&
+    !showPendingDraftForward &&
+    !draftLoaded &&
+    !autoUnlocking &&
+    !showEmptyOverrideForm;
 
   const shouldShowForm =
     !autoUnlocking && !showLockedSavedCard && (!showPendingDraftForward || showEmptyOverrideForm);
@@ -417,13 +424,15 @@ export function ShippingForm({
             </p>
           </div>
         </div>
-        {alreadySubmitted ? (
+        {alreadySubmitted && !needsReencrypt ? (
           <Badge tone="ok">
             <CheckCircle2 className="h-3 w-3" />
             {mode === "draft" ? "Endereço salvo" : "Dados enviados"}
           </Badge>
         ) : (
-          <Badge tone="warn">Pendente</Badge>
+          <Badge tone="warn">
+            {needsReencrypt ? "Sincronização pendente" : "Pendente"}
+          </Badge>
         )}
       </div>
 
@@ -435,13 +444,19 @@ export function ShippingForm({
           <div className="flex items-center gap-2 text-ink">
             <KeyRound className="h-4 w-4 text-ok" />
             <h3 className="text-[15px] font-semibold">
-              Você já preencheu seus dados antes do sorteio
+              {needsReencrypt
+                ? "Sincronize sua criptografia de entrega"
+                : "Você já preencheu seus dados antes do sorteio"}
             </h3>
           </div>
           <p className="text-[13px] text-soft">
-            {keyMode === "managed"
-              ? "Digite sua senha de login para o navegador abrir seu rascunho localmente e re-criptografar direto para quem te tirou, sem precisar preencher tudo de novo."
-              : "Cole ou carregue sua chave privada PEM localmente para abrir seu rascunho e re-criptografar para quem te tirou."}
+            {needsReencrypt
+              ? keyMode === "managed"
+                ? "Digite sua senha de login uma vez para o navegador sincronizar automaticamente seu endereço salvo, sem precisar preencher nada de novo."
+                : "Cole ou carregue sua chave privada PEM localmente para sincronizar automaticamente seu endereço salvo."
+              : keyMode === "managed"
+                ? "Digite sua senha de login para o navegador abrir seu rascunho localmente e re-criptografar direto para quem te tirou, sem precisar preencher tudo de novo."
+                : "Cole ou carregue sua chave privada PEM localmente para abrir seu rascunho e re-criptografar para quem te tirou."}
           </p>
 
           {keyMode === "managed" ? (
@@ -496,8 +511,10 @@ export function ShippingForm({
               }
             >
               {reencryptBusy
-                ? "Re-criptografando..."
-                : "Confirmar e enviar meu rascunho agora"}
+                ? "Sincronizando..."
+                : needsReencrypt
+                  ? "Sincronizar agora"
+                  : "Confirmar e enviar meu rascunho agora"}
             </Button>
             {!showEmptyOverrideForm ? (
               <Button

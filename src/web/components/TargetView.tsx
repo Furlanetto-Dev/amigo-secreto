@@ -384,25 +384,25 @@ export function TargetView({
 
       {!target.encryptedProfile ? (
         <div className={`${cardClass} p-6 text-[14px] text-soft`}>
-          <strong className="text-ink">{target.username}</strong> ainda não confirmou os dados de
-          envio. Assim que confirmar, o endereço criptografado aparecerá aqui para você abrir.
+          Quem você tirou ainda não confirmou os dados de envio. Assim que confirmar, o endereço
+          criptografado aparecerá aqui para você abrir.
         </div>
       ) : keyMismatch ? (
         <div className={`${cardClass} space-y-2.5 border-warn/40 bg-warn/10 p-6 text-[14px] text-soft`}>
           <p className="font-semibold text-ink">
-            Endereço criptografado com sua chave antiga
+            Aguardando sincronização automática do endereço
           </p>
           <p>
-            Como você redefiniu sua senha depois que{" "}
-            <strong className="text-ink">{target.username}</strong> salvou os dados de envio, sua
-            chave nova não consegue abrir essa cópia antiga.
+            Como sua senha foi redefinida recentemente, a cópia anterior do endereço ainda está
+            vinculada à sua chave antiga.
           </p>
           <p>
-            Peça pelo <strong className="text-ink">Chat anônimo</strong> para{" "}
-            <strong className="text-ink">{target.username}</strong> abrir a aba{" "}
-            <strong className="text-ink">Meus dados</strong> e clicar uma vez em{" "}
-            <strong className="text-ink">Atualizar dados criptografados</strong> — assim o endereço
-            aparecerá aqui automaticamente com a sua chave nova.
+            Você <strong className="text-ink">não precisa pedir nem avisar ninguém</strong>: o
+            endereço será sincronizado automaticamente para a sua chave nova assim que quem você
+            tirou acessar o site novamente.
+          </p>
+          <p className="text-[12px] text-faint">
+            Dica: evite mandar prints desta aba para não revelar quem você tirou.
           </p>
         </div>
       ) : decrypted ? (
@@ -475,8 +475,8 @@ export function TargetView({
           </div>
           <p className="text-[14px] text-soft">
             Digite sua senha de login para destrancar sua chave privada localmente no navegador e
-            ler os dados de entrega de <strong className="text-ink">{target.username}</strong>.
-            Nenhum dado é enviado ao servidor nessa etapa.
+            ler os dados de entrega de quem você tirou. Nenhum dado é enviado ao servidor nessa
+            etapa.
           </p>
           <Field label="Sua senha de login" error={decryptError ?? undefined}>
             <input

@@ -413,6 +413,46 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     const mariaChatAfterReset = await reqJson(app, freshMariaJar, "GET", "/api/chat/target");
     expect((mariaChatAfterReset.data.messages as ChatMessageDto[]).length).toBe(2);
 
+    // Target automatically receives needsProfileReencrypt=true (without revealing who reset)
+    const targetAfterMariaReset = await reqJson(app, targetSession.jar, "GET", "/api/me");
+    expect(targetAfterMariaReset.status).toBe(200);
+    const targetMeAfterReset = targetAfterMariaReset.data as MeResponse;
+    expect(targetMeAfterReset.user.needsProfileReencrypt).toBe(true);
+    expect(targetMeAfterReset.secretSantaPublicKeyPem).toContain("-----BEGIN PUBLIC KEY-----");
+
+    // Once target re-encrypts with the updated secretSantaPublicKeyPem, flag clears and Maria can decrypt
+    const resyncedEnv = await encryptForRecipient(
+      {
+        cep: "05410001",
+        rua: `Rua de ${targetName}`,
+        numero: "100",
+        semNumero: false,
+        complemento: "Apto 12",
+        bairro: "Pinheiros",
+        cidade: "São Paulo",
+        uf: "SP",
+        referencia: "Portão cinza",
+        nomeCompleto: `${targetName} Sobrenome`,
+        tamanhoRoupa: "G",
+        tamanhoCalcado: "41",
+        observacaoEnvio: `Entrega para ${targetName}`,
+        updatedAt: new Date().toISOString(),
+      },
+      targetMeAfterReset.secretSantaPublicKeyPem!,
+    );
+    const resyncSave = await reqJson(app, targetSession.jar, "PUT", "/api/profile/encrypted", resyncedEnv);
+    expect(resyncSave.status).toBe(200);
+
+    const targetAfterResync = await reqJson(app, targetSession.jar, "GET", "/api/me");
+    expect((targetAfterResync.data as MeResponse).user.needsProfileReencrypt).toBe(false);
+
+    const mariaAfterResync = await reqJson(app, freshMariaJar, "GET", "/api/me");
+    const decryptedWithNewKey = await decryptEnvelope<ShippingProfilePayload>(
+      (mariaAfterResync.data as MeResponse).target!.encryptedProfile!,
+      newKeys.privateKeyPem,
+    );
+    expect(decryptedWithNewKey.rua).toBe(`Rua de ${targetName}`);
+
     // 8. Admin reset reopens event while keeping participants
     const resetRes = await reqJson(app, adminJar, "POST", "/api/admin/reset", {
       confirm: "RESETAR",

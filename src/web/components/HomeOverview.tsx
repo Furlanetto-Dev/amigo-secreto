@@ -99,6 +99,33 @@ export function HomeOverview({
             Confirmar envio agora
           </Button>
         </div>
+      ) : me.phase === "drawn" && me.user.needsProfileReencrypt ? (
+        <div
+          className={`${cardClass} flex flex-wrap items-center justify-between gap-3 border-warn/40 bg-warn/10 px-5 py-4`}
+        >
+          <div className="space-y-0.5 text-[13px]">
+            <p className="font-semibold text-ink">
+              Sincronização de segurança pendente
+            </p>
+            <p className="text-soft">
+              {me.user.draftEncryptedProfile ? (
+                <>
+                  Confirme sua senha uma vez em{" "}
+                  <strong className="text-ink">Meus dados</strong> para sincronizar sua
+                  criptografia de entrega (leva 2 segundos, sem precisar preencher nada de novo).
+                </>
+              ) : (
+                <>
+                  Abra <strong className="text-ink">Meus dados</strong> e salve seu endereço
+                  novamente para sincronizar sua criptografia de entrega.
+                </>
+              )}
+            </p>
+          </div>
+          <Button variant="primary" size="sm" onClick={() => onGoToTab("shipping")}>
+            Sincronizar agora
+          </Button>
+        </div>
       ) : null}
 
       {me.phase === "open" ? (
@@ -151,11 +178,13 @@ export function HomeOverview({
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {!me.user.hasSubmittedProfile ? (
+              {!me.user.hasSubmittedProfile || me.user.needsProfileReencrypt ? (
                 <Button variant="primary" size="sm" onClick={() => onGoToTab("shipping")}>
-                  {me.user.draftEncryptedProfile
-                    ? "Confirmar meu rascunho"
-                    : "Preencher meu endereço"}
+                  {me.user.needsProfileReencrypt
+                    ? "Sincronizar meus dados"
+                    : me.user.draftEncryptedProfile
+                      ? "Confirmar meu rascunho"
+                      : "Preencher meu endereço"}
                 </Button>
               ) : null}
               <Button variant="secondary" size="sm" onClick={() => onGoToTab("target")}>

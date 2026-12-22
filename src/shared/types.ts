@@ -70,6 +70,7 @@ export interface MeResponse {
     draftEncryptedProfile: EncryptedEnvelope | null;
     draftUpdatedAt: string | null;
     hasSubmittedProfile: boolean;
+    needsProfileReencrypt: boolean;
     profileUpdatedAt: string | null;
     giftSentStatus: GiftSentStatus;
     giftReceived: boolean;

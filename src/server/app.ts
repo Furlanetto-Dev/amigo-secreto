@@ -605,6 +605,13 @@ export function createApp(deps: {
       }
     }
 
+    const needsProfileReencrypt = Boolean(
+      state.phase === "drawn" &&
+        currentUser.encryptedProfile !== null &&
+        secretSantaKeyFingerprint !== null &&
+        currentUser.encryptedProfile.recipientFingerprint !== secretSantaKeyFingerprint,
+    );
+
     const payload: MeResponse = {
       user: {
         id: currentUser.id,
@@ -617,6 +624,7 @@ export function createApp(deps: {
         draftEncryptedProfile: currentUser.draftEncryptedProfile,
         draftUpdatedAt: currentUser.draftUpdatedAt?.toISOString() ?? null,
         hasSubmittedProfile: currentUser.encryptedProfile !== null,
+        needsProfileReencrypt,
         profileUpdatedAt: currentUser.profileUpdatedAt?.toISOString() ?? null,
         giftSentStatus: currentUser.giftSentStatus,
         giftReceived: currentUser.giftReceived,

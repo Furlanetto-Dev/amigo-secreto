@@ -168,12 +168,11 @@ export function ResetPasswordScreen({
                 {phase === "drawn" ? (
                   <li>
                     <strong className="text-ink">
-                      Se o endereço de quem você tirou não aparecer ou acusar chave antiga:
+                      Se o endereço de quem você tirou acusar chave antiga:
                     </strong>{" "}
-                    abra a aba <strong className="text-ink">Chat anônimo</strong> e peça para quem
-                    você tirou entrar em <strong className="text-ink">Meus dados</strong> e clicar
-                    uma vez em <strong className="text-ink">Atualizar dados criptografados</strong>.
-                    Isso re-criptografa o endereço para a sua chave nova sem revelar quem é você.
+                    você <strong className="text-ink">não precisa pedir nem avisar ninguém</strong>.
+                    O endereço será sincronizado automaticamente para a sua chave nova assim que
+                    quem você tirou acessar o site novamente.
                   </li>
                 ) : null}
                 <li>

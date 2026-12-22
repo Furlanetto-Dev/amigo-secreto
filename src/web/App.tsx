@@ -51,7 +51,7 @@ export function App() {
   const [showLiveDraw, setShowLiveDraw] = useState(false);
   const [autoSyncedDraft, setAutoSyncedDraft] = useState(false);
   const prevPhaseRef = useRef<EventPhase | null>(null);
-  const autoForwardAttemptedRef = useRef(false);
+  const lastAutoSyncKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     const onPop = () => setRoute(window.location.pathname);
@@ -66,11 +66,12 @@ export function App() {
     }
   }
 
-  // Re-criptografa automaticamente o rascunho pre-sorteio assim que o sorteio existe e a chave esta destrancada
+  // Re-criptografa automaticamente o rascunho assim que o sorteio existe ou a chave do destinatario muda
   const tryAutoForwardDraft = useCallback(async (meData: MeResponse): Promise<boolean> => {
+    const needsSync = !meData.user.hasSubmittedProfile || meData.user.needsProfileReencrypt;
     if (
       meData.phase !== "drawn" ||
-      meData.user.hasSubmittedProfile ||
+      !needsSync ||
       !meData.user.draftEncryptedProfile ||
       !meData.secretSantaPublicKeyPem ||
       meData.user.keyMode !== "managed" ||
@@ -118,18 +119,23 @@ export function App() {
           const wasOpen = prevPhaseRef.current === "open";
           prevPhaseRef.current = meData.phase;
 
-          // Tenta entregar rascunho automaticamente se acabou de entrar na fase drawn e a chave ja esta destrancada nesta aba
+          // Tenta entregar/re-sincronizar rascunho automaticamente em segundo plano se a chave ja esta destrancada nesta aba
+          const needsSync = !meData.user.hasSubmittedProfile || meData.user.needsProfileReencrypt;
+          const syncKey = meData.secretSantaKeyFingerprint ?? "drawn";
           if (
             meData.phase === "drawn" &&
-            !meData.user.hasSubmittedProfile &&
+            needsSync &&
             meData.user.draftEncryptedProfile &&
             Boolean(loadSessionWrapKey()) &&
-            !autoForwardAttemptedRef.current
+            lastAutoSyncKeyRef.current !== syncKey
           ) {
-            autoForwardAttemptedRef.current = true;
+            lastAutoSyncKeyRef.current = syncKey;
+            const wasFirstSubmit = !meData.user.hasSubmittedProfile;
             const forwarded = await tryAutoForwardDraft(meData);
             if (forwarded) {
-              setAutoSyncedDraft(true);
+              if (wasFirstSubmit) {
+                setAutoSyncedDraft(true);
+              }
               meData = await api.getMe();
             }
           }
@@ -190,7 +196,7 @@ export function App() {
   async function handleLogout() {
     if (me) clearUserChatDrafts(me.user.id);
     clearSessionWrapKey();
-    autoForwardAttemptedRef.current = false;
+    lastAutoSyncKeyRef.current = null;
     prevPhaseRef.current = null;
     await api.logout();
     setMe(null);
@@ -285,7 +291,7 @@ export function App() {
     {
       value: "shipping",
       label: "Meus dados",
-      badge: me.user.hasSubmittedProfile ? "OK" : "!",
+      badge: me.user.hasSubmittedProfile && !me.user.needsProfileReencrypt ? "OK" : "!",
     },
     { value: "chat", label: "Chat anônimo" },
     { value: "rules", label: "Regras" },
@@ -382,7 +388,7 @@ export function App() {
           <TargetView
             me={me}
             onKeyUnlocked={() => {
-              autoForwardAttemptedRef.current = false;
+              lastAutoSyncKeyRef.current = null;
               void refreshState(true);
             }}
           />
@@ -414,6 +420,7 @@ export function App() {
             recipientPublicKeyPem={me.secretSantaPublicKeyPem}
             recipientFingerprint={me.secretSantaKeyFingerprint}
             alreadySubmitted={me.user.hasSubmittedProfile}
+            needsReencrypt={me.user.needsProfileReencrypt}
             profileUpdatedAt={me.user.profileUpdatedAt}
             draftEnvelope={me.user.draftEncryptedProfile}
             keyMode={me.user.keyMode}
