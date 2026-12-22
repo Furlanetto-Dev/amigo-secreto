@@ -29,6 +29,13 @@
       "when": 1797450923212,
       "tag": "0003_mighty_the_fury",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797900171913,
+      "tag": "0004_pretty_winter_soldier",
+      "breakpoints": true
     }
   ]
 }

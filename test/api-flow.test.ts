@@ -5,7 +5,7 @@ import { sha256Hex } from "@/server/auth";
 import type { AppConfig } from "@/server/config";
 import { createDbClient } from "@/server/db/client";
 import { runMigrations } from "@/server/db/migrate";
-import { chatMessages, draws, eventState, sessions, users } from "@/server/db/schema";
+import { chatMessages, draws, eventState, passwordResetTokens, sessions, users } from "@/server/db/schema";
 import {
   decryptEnvelope,
   deriveClientSecrets,
@@ -93,6 +93,7 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
 
     await client.db.delete(chatMessages);
     await client.db.delete(draws);
+    await client.db.delete(passwordResetTokens);
     await client.db.delete(sessions);
     await client.db.delete(users);
     await client.db
@@ -107,6 +108,7 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
   afterAll(async () => {
     await client.db.delete(chatMessages);
     await client.db.delete(draws);
+    await client.db.delete(passwordResetTokens);
     await client.db.delete(sessions);
     await client.db.delete(users);
     await client.sqlClient.end({ timeout: 5 });
@@ -365,6 +367,51 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     );
     expect(mariaOnWall?.giftSentStatus).toBe("sent");
     expect(mariaOnWall?.giftReceived).toBe(true);
+
+    // 7c. Admin password reset link preserves draw & chat, rotates keys, and is single-use
+    const resetLinkRes = await reqJson(
+      app,
+      adminJar,
+      "POST",
+      `/api/admin/participants/${mariaMe.user.id}/reset-link`,
+    );
+    expect(resetLinkRes.status).toBe(201);
+    expect(resetLinkRes.data.username).toBe("Maria");
+    const resetToken = resetLinkRes.data.token as string;
+
+    const resetInfoRes = await reqJson(app, new Map(), "GET", `/api/auth/reset-password/${resetToken}`);
+    expect(resetInfoRes.status).toBe(200);
+    expect(resetInfoRes.data.username).toBe("Maria");
+    expect(resetInfoRes.data.phase).toBe("drawn");
+
+    const newAuthSalt = randomSaltHex();
+    const newKeyWrapSalt = randomSaltHex();
+    const newSecrets = await deriveClientSecrets("nova-senha-maria", newAuthSalt, newKeyWrapSalt);
+    const newKeys = await generateRsaKeyPair();
+    const newEncryptedPriv = await wrapPrivateKeyPem(newKeys.privateKeyPem, newSecrets.keyWrapKey);
+
+    const freshMariaJar = new Map<string, string>();
+    const resetCompleteRes = await reqJson(app, freshMariaJar, "POST", "/api/auth/reset-password", {
+      token: resetToken,
+      authVerifier: newSecrets.authVerifier,
+      authSalt: newAuthSalt,
+      keyWrapSalt: newKeyWrapSalt,
+      keyMode: "managed",
+      publicKeyPem: newKeys.publicKeyPem,
+      encryptedPrivateKey: newEncryptedPriv,
+    });
+    expect(resetCompleteRes.status).toBe(200);
+
+    // Token cannot be reused
+    const reuseRes = await reqJson(app, new Map(), "GET", `/api/auth/reset-password/${resetToken}`);
+    expect(reuseRes.status).toBe(404);
+
+    // Maria is logged in, still paired with the exact same target and chat history
+    const mariaAfterReset = await reqJson(app, freshMariaJar, "GET", "/api/me");
+    expect(mariaAfterReset.status).toBe(200);
+    expect((mariaAfterReset.data as MeResponse).target?.username).toBe(targetName);
+    const mariaChatAfterReset = await reqJson(app, freshMariaJar, "GET", "/api/chat/target");
+    expect((mariaChatAfterReset.data.messages as ChatMessageDto[]).length).toBe(2);
 
     // 8. Admin reset reopens event while keeping participants
     const resetRes = await reqJson(app, adminJar, "POST", "/api/admin/reset", {

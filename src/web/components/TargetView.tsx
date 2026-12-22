@@ -148,11 +148,17 @@ export function TargetView({
     });
   }
 
+  const keyMismatch = Boolean(
+    target?.encryptedProfile &&
+      target.encryptedProfile.recipientFingerprint !== me.user.publicKeyFingerprint,
+  );
+
   useEffect(() => {
     let cancelled = false;
     async function tryAutoDecrypt() {
       if (
         !target?.encryptedProfile ||
+        keyMismatch ||
         me.user.keyMode !== "managed" ||
         !me.user.encryptedPrivateKey
       ) {
@@ -181,7 +187,7 @@ export function TargetView({
     return () => {
       cancelled = true;
     };
-  }, [me.user.encryptedPrivateKey, me.user.keyMode, target?.encryptedProfile]);
+  }, [keyMismatch, me.user.encryptedPrivateKey, me.user.keyMode, target?.encryptedProfile]);
 
   async function handleUnlockWithPassword(e: FormEvent) {
     e.preventDefault();
@@ -380,6 +386,24 @@ export function TargetView({
         <div className={`${cardClass} p-6 text-[14px] text-soft`}>
           <strong className="text-ink">{target.username}</strong> ainda não confirmou os dados de
           envio. Assim que confirmar, o endereço criptografado aparecerá aqui para você abrir.
+        </div>
+      ) : keyMismatch ? (
+        <div className={`${cardClass} space-y-2.5 border-warn/40 bg-warn/10 p-6 text-[14px] text-soft`}>
+          <p className="font-semibold text-ink">
+            Endereço criptografado com sua chave antiga
+          </p>
+          <p>
+            Como você redefiniu sua senha depois que{" "}
+            <strong className="text-ink">{target.username}</strong> salvou os dados de envio, sua
+            chave nova não consegue abrir essa cópia antiga.
+          </p>
+          <p>
+            Peça pelo <strong className="text-ink">Chat anônimo</strong> para{" "}
+            <strong className="text-ink">{target.username}</strong> abrir a aba{" "}
+            <strong className="text-ink">Meus dados</strong> e clicar uma vez em{" "}
+            <strong className="text-ink">Atualizar dados criptografados</strong> — assim o endereço
+            aparecerá aqui automaticamente com a sua chave nova.
+          </p>
         </div>
       ) : decrypted ? (
         <div className={`${cardClass} space-y-5 p-6`}>

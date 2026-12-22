@@ -1,6 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import {
   AnonymizerError,
@@ -18,12 +19,20 @@ import {
   readAuthCookie,
   revokeSessionToken,
   setAuthCookie,
+  sha256Hex,
   USER_COOKIE,
   verifyPasswordAgainstSha256,
 } from "@/server/auth";
 import type { AppConfig } from "@/server/config";
 import type { AppDb } from "@/server/db/client";
-import { chatMessages, draws, eventState, sessions, users } from "@/server/db/schema";
+import {
+  chatMessages,
+  draws,
+  eventState,
+  passwordResetTokens,
+  sessions,
+  users,
+} from "@/server/db/schema";
 import { importRsaPublicKey } from "@/shared/crypto";
 import { generateDerangement } from "@/shared/draw";
 import {
@@ -35,6 +44,7 @@ import {
   giftStatusBodySchema,
   loginBodySchema,
   loginChallengeSchema,
+  passwordResetCompleteSchema,
   registerBodySchema,
 } from "@/shared/schemas";
 import type { BuildMeta, ChatChannel, ChatMessageDto, MeResponse, PublicParticipant } from "@/shared/types";
@@ -42,6 +52,7 @@ import type { BuildMeta, ChatChannel, ChatMessageDto, MeResponse, PublicParticip
 const GATE_TTL = 60 * 60 * 24 * 30; // 30 dias
 const USER_TTL = 60 * 60 * 24 * 14; // 14 dias
 const ADMIN_TTL = 60 * 60 * 12; // 12 horas
+const RESET_TOKEN_TTL = 60 * 60 * 24; // 24 horas
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -374,6 +385,157 @@ export function createApp(deps: {
     await revokeSessionToken(db, readAuthCookie(c, USER_COOKIE));
     clearAuthCookie(c, USER_COOKIE, config.cookieSecure);
     return c.json({ ok: true });
+  });
+
+  // Auth: validar link de redefinição de senha (uso único, sem exigir gate)
+  app.get("/api/auth/reset-password/:token", async (c) => {
+    const rawToken = c.req.param("token")?.trim();
+    if (!rawToken || rawToken.length < 20 || rawToken.length > 128) {
+      return c.json(
+        { error: "Link de redefinição inválido ou expirado. Peça um novo link ao organizador." },
+        404,
+      );
+    }
+
+    const tokenHash = sha256Hex(rawToken);
+    const now = new Date();
+    const [row] = await db
+      .select({
+        userId: passwordResetTokens.userId,
+        expiresAt: passwordResetTokens.expiresAt,
+        username: users.username,
+        keyMode: users.keyMode,
+      })
+      .from(passwordResetTokens)
+      .innerJoin(users, eq(users.id, passwordResetTokens.userId))
+      .where(
+        and(
+          eq(passwordResetTokens.tokenHash, tokenHash),
+          isNull(passwordResetTokens.usedAt),
+          gt(passwordResetTokens.expiresAt, now),
+        ),
+      )
+      .limit(1);
+
+    if (!row) {
+      return c.json(
+        {
+          error:
+            "Link de redefinição inválido, expirado ou já utilizado. Peça um novo ao organizador.",
+        },
+        404,
+      );
+    }
+
+    const state = await getEventStateRow(db);
+    return c.json({
+      username: row.username,
+      keyMode: row.keyMode,
+      phase: state.phase,
+      expiresAt: row.expiresAt.toISOString(),
+    });
+  });
+
+  // Auth: concluir redefinição de senha + rotação de chave RSA mantendo id, sorteio e chat
+  app.post("/api/auth/reset-password", async (c) => {
+    const raw = await c.req.json().catch(() => null);
+    const parsed = passwordResetCompleteSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(
+        { error: parsed.error.issues[0]?.message ?? "Dados de redefinição inválidos." },
+        400,
+      );
+    }
+
+    const data = parsed.data;
+    let validatedKey: { normalizedPem: string; fingerprint: string };
+    try {
+      const imported = await importRsaPublicKey(data.publicKeyPem);
+      validatedKey = {
+        normalizedPem: imported.normalizedPem,
+        fingerprint: imported.fingerprint,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Chave pública RSA inválida.";
+      return c.json({ error: message }, 400);
+    }
+
+    const authHash = await Bun.password.hash(data.authVerifier, {
+      algorithm: "argon2id",
+    });
+    const tokenHash = sha256Hex(data.token);
+    const now = new Date();
+
+    const updated = await db.transaction(async (tx) => {
+      const [tokenRow] = await tx
+        .select({
+          id: passwordResetTokens.id,
+          userId: passwordResetTokens.userId,
+          username: users.username,
+        })
+        .from(passwordResetTokens)
+        .innerJoin(users, eq(users.id, passwordResetTokens.userId))
+        .where(
+          and(
+            eq(passwordResetTokens.tokenHash, tokenHash),
+            isNull(passwordResetTokens.usedAt),
+            gt(passwordResetTokens.expiresAt, now),
+          ),
+        )
+        .limit(1);
+
+      if (!tokenRow) return null;
+
+      await tx
+        .update(passwordResetTokens)
+        .set({ usedAt: now })
+        .where(eq(passwordResetTokens.id, tokenRow.id));
+
+      await tx
+        .update(users)
+        .set({
+          authHash,
+          authSalt: data.authSalt,
+          keyWrapSalt: data.keyWrapSalt,
+          keyMode: data.keyMode,
+          publicKeyPem: validatedKey.normalizedPem,
+          publicKeyFingerprint: validatedKey.fingerprint,
+          encryptedPrivateKey: data.encryptedPrivateKey,
+          draftEncryptedProfile: null,
+          draftUpdatedAt: null,
+        })
+        .where(eq(users.id, tokenRow.userId));
+
+      await tx.delete(sessions).where(eq(sessions.userId, tokenRow.userId));
+      return tokenRow;
+    });
+
+    if (!updated) {
+      return c.json(
+        {
+          error:
+            "Link de redefinição inválido, expirado ou já utilizado. Peça um novo ao organizador.",
+        },
+        404,
+      );
+    }
+
+    // Libera gate + cria sessão autenticada diretamente para o participante
+    const gateToken = await createSessionToken(db, "gate", { ttlSeconds: GATE_TTL });
+    setAuthCookie(c, GATE_COOKIE, gateToken, GATE_TTL, config.cookieSecure);
+
+    const userToken = await createSessionToken(db, "user", {
+      userId: updated.userId,
+      ttlSeconds: USER_TTL,
+    });
+    setAuthCookie(c, USER_COOKIE, userToken, USER_TTL, config.cookieSecure);
+
+    const state = await getEventStateRow(db);
+    return c.json({
+      ok: true,
+      username: updated.username,
+      phase: state.phase,
+    });
   });
 
   // Dados da sessão logada (participantes, quem tirou, chave pública anônima de quem o tirou)
@@ -841,6 +1003,53 @@ export function createApp(deps: {
       return c.json({ error: "Participante não encontrado." }, 404);
     }
     return c.json({ ok: true });
+  });
+
+  app.post("/api/admin/participants/:id/reset-link", async (c) => {
+    if (!(await requireAdmin(c))) {
+      return c.json({ error: "Não autenticado como admin." }, 401);
+    }
+
+    const id = c.req.param("id");
+    const [user] = await db
+      .select({ id: users.id, username: users.username })
+      .from(users)
+      .where(eq(users.id, id))
+      .limit(1);
+
+    if (!user) {
+      return c.json({ error: "Participante não encontrado." }, 404);
+    }
+
+    const rawToken = randomBytes(32).toString("base64url");
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL * 1000);
+
+    await db.transaction(async (tx) => {
+      await tx
+        .delete(passwordResetTokens)
+        .where(
+          and(
+            eq(passwordResetTokens.userId, user.id),
+            isNull(passwordResetTokens.usedAt),
+          ),
+        );
+      await tx.insert(passwordResetTokens).values({
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+      });
+    });
+
+    return c.json(
+      {
+        token: rawToken,
+        username: user.username,
+        path: `/reset/${rawToken}`,
+        expiresAt: expiresAt.toISOString(),
+      },
+      201,
+    );
   });
 
   app.post("/api/admin/draw", async (c) => {

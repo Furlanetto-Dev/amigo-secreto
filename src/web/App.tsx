@@ -13,6 +13,7 @@ import { AuthScreen } from "@/web/components/AuthScreen";
 import { GateScreen } from "@/web/components/GateScreen";
 import { HomeOverview } from "@/web/components/HomeOverview";
 import { LiveDrawOverlay } from "@/web/components/LiveDrawOverlay";
+import { ResetPasswordScreen } from "@/web/components/ResetPasswordScreen";
 import { RulesTab } from "@/web/components/RulesTab";
 import { ShippingForm } from "@/web/components/ShippingForm";
 import { TargetView } from "@/web/components/TargetView";
@@ -156,17 +157,19 @@ export function App() {
     [tryAutoForwardDraft],
   );
 
+  const isResetRoute = route.startsWith("/reset/");
+
   useEffect(() => {
-    if (route !== "/admin") {
+    if (route !== "/admin" && !isResetRoute) {
       void refreshState(false);
     } else {
       setLoading(false);
     }
-  }, [route, refreshState]);
+  }, [isResetRoute, route, refreshState]);
 
   // Polling ao vivo enquanto esta na fase 1 ('open'): dispara a animacao assim que o admin clicar em sortear
   useEffect(() => {
-    if (route === "/admin" || !me || me.phase !== "open") return;
+    if (route === "/admin" || isResetRoute || !me || me.phase !== "open") return;
     const id = window.setInterval(async () => {
       try {
         const status = await api.getStatus();
@@ -213,6 +216,23 @@ export function App() {
 
   if (route === "/admin") {
     return <AdminPage onBack={() => navigate("/")} />;
+  }
+
+  if (isResetRoute) {
+    const resetToken = decodeURIComponent(route.slice("/reset/".length).split("/")[0] ?? "");
+    return (
+      <ResetPasswordScreen
+        token={resetToken}
+        onDone={() => {
+          navigate("/");
+          void refreshState(false);
+        }}
+        onGoHome={() => {
+          navigate("/");
+          void refreshState(false);
+        }}
+      />
+    );
   }
 
   if (loading) {

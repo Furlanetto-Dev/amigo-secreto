@@ -75,6 +75,33 @@ export const loginBodySchema = z.object({
   authVerifier: z.string().min(32).max(256),
 });
 
+export const passwordResetCompleteSchema = z
+  .object({
+    token: z.string().trim().min(20).max(128),
+    authVerifier: z.string().min(32).max(256),
+    authSalt: z.string().regex(/^[0-9a-f]{32}$/),
+    keyWrapSalt: z.string().regex(/^[0-9a-f]{32}$/),
+    keyMode: z.enum(["managed", "byok"]),
+    publicKeyPem: publicKeyPemSchema,
+    encryptedPrivateKey: encryptedPrivateKeySchema.nullable(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.keyMode === "managed" && !data.encryptedPrivateKey) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["encryptedPrivateKey"],
+        message: "Chave privada cifrada é obrigatória no modo automático.",
+      });
+    }
+    if (data.keyMode === "byok" && data.encryptedPrivateKey !== null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["encryptedPrivateKey"],
+        message: "No modo chave própria, nenhuma chave privada deve ser enviada ao servidor.",
+      });
+    }
+  });
+
 export const gateUnlockSchema = z.object({
   password: z.string().min(1, "Digite a senha de acesso.").max(1024),
 });

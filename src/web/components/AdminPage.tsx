@@ -1,5 +1,17 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Clock, LogOut, RotateCcw, Shuffle, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  Clock,
+  Copy,
+  KeyRound,
+  Link2,
+  LogOut,
+  RotateCcw,
+  Shuffle,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { EventPhase, PublicParticipant } from "@/shared/types";
 import { CountdownBanner } from "@/web/components/CountdownBanner";
 import { api, ApiError } from "@/web/lib/api";
@@ -29,6 +41,13 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
   const [busy, setBusy] = useState(false);
   const [resetText, setResetText] = useState("");
   const [showReset, setShowReset] = useState(false);
+  const [generatedReset, setGeneratedReset] = useState<{
+    username: string;
+    url: string;
+    expiresAt: string;
+  } | null>(null);
+  const [copiedResetUrl, setCopiedResetUrl] = useState(false);
+  const [generatingForId, setGeneratingForId] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
     try {
@@ -101,6 +120,32 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleGenerateResetLink(id: string) {
+    setGeneratingForId(id);
+    setError(null);
+    setCopiedResetUrl(false);
+    try {
+      const res = await api.adminCreateResetLink(id);
+      const url = `${window.location.origin}${res.path}`;
+      setGeneratedReset({
+        username: res.username,
+        url,
+        expiresAt: res.expiresAt,
+      });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao gerar link de redefinição.");
+    } finally {
+      setGeneratingForId(null);
+    }
+  }
+
+  async function handleCopyResetLink() {
+    if (!generatedReset) return;
+    await navigator.clipboard.writeText(generatedReset.url);
+    setCopiedResetUrl(true);
+    setTimeout(() => setCopiedResetUrl(false), 2500);
   }
 
   async function handleReset(e: FormEvent) {
@@ -448,9 +493,59 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
           </form>
         </div>
 
+        {generatedReset ? (
+          <div className={`${cardClass} space-y-3 border-ok/35 bg-ok/5 p-5 animate-fade-in`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="flex items-center gap-2 text-[14px] font-semibold text-ink">
+                  <KeyRound className="h-4 w-4 text-ok" />
+                  Link de redefinição para {generatedReset.username}
+                </p>
+                <p className="text-[12px] text-soft">
+                  Envie no privado para <strong className="text-ink">{generatedReset.username}</strong>.
+                  Uso único, válido por 24h (gera nova senha e chave mantendo o sorteio intacto).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGeneratedReset(null)}
+                aria-label="Fechar link"
+                className="rounded-md p-1 text-soft hover:bg-surface hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={generatedReset.url}
+                onFocus={(e) => e.currentTarget.select()}
+                className={`${inputClass} flex-1 font-mono text-[12px]`}
+              />
+              <Button variant="primary" size="md" onClick={() => void handleCopyResetLink()}>
+                {copiedResetUrl ? (
+                  <>
+                    <Check className="h-4 w-4" />
+                    Copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4" />
+                    Copiar link
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         <div className={`${cardClass} overflow-hidden`}>
-          <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-            <p className="type-label text-soft">Participantes (pares e endereços ocultos)</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+            <p className="type-label text-soft">
+              Participantes (clique no nome para gerar link de senha)
+            </p>
             <span className="font-mono text-[11px] text-soft">{participants.length} total</span>
           </div>
 
@@ -465,16 +560,34 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                   key={p.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
                 >
-                  <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={busy || generatingForId === p.id}
+                    onClick={() => void handleGenerateResetLink(p.id)}
+                    title={`Gerar link para ${p.username} redefinir a senha`}
+                    className="group flex items-center gap-3 rounded-lg px-1.5 py-1 -mx-1.5 text-left transition-colors hover:bg-surface disabled:opacity-45"
+                  >
                     <Avatar name={p.username} seed={p.id} size="sm" />
                     <div>
-                      <p className="text-[14px] font-semibold text-ink">{p.username}</p>
+                      <p className="flex items-center gap-1.5 text-[14px] font-semibold text-ink group-hover:underline">
+                        <span>{p.username}</span>
+                        <Link2 className="h-3.5 w-3.5 text-faint group-hover:text-ink" />
+                      </p>
                       {p.keyMode === "byok" ? (
                         <p className="font-mono text-[11px] text-soft">Chave própria</p>
                       ) : null}
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2">
+                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy || generatingForId === p.id}
+                      onClick={() => void handleGenerateResetLink(p.id)}
+                    >
+                      <KeyRound className="h-3.5 w-3.5 text-soft" />
+                      {generatingForId === p.id ? "Gerando..." : "Link de senha"}
+                    </Button>
                     {phase === "drawn" ? (
                       <Badge tone={p.hasSubmittedProfile ? "ok" : "warn"}>
                         {p.hasSubmittedProfile ? "Endereço enviado" : "Pendente"}

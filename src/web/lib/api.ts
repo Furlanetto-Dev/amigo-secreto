@@ -118,6 +118,28 @@ export const api = {
       method: "POST",
     }),
 
+  getPasswordResetInfo: (token: string) =>
+    request<{
+      username: string;
+      keyMode: KeyMode;
+      phase: EventPhase;
+      expiresAt: string;
+    }>(`/api/auth/reset-password/${encodeURIComponent(token)}`),
+
+  completePasswordReset: (body: {
+    token: string;
+    authVerifier: string;
+    authSalt: string;
+    keyWrapSalt: string;
+    keyMode: KeyMode;
+    publicKeyPem: string;
+    encryptedPrivateKey: EncryptedPrivateKeyBlob | null;
+  }) =>
+    request<{ ok: true; username: string; phase: EventPhase }>("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
   getMe: () => request<MeResponse>("/api/me"),
 
   saveDraftProfile: (envelope: EncryptedEnvelope) =>
@@ -185,6 +207,16 @@ export const api = {
   adminDeleteParticipant: (id: string) =>
     request<{ ok: true }>(`/api/admin/participants/${id}`, {
       method: "DELETE",
+    }),
+
+  adminCreateResetLink: (id: string) =>
+    request<{
+      token: string;
+      username: string;
+      path: string;
+      expiresAt: string;
+    }>(`/api/admin/participants/${id}/reset-link`, {
+      method: "POST",
     }),
 
   adminDraw: () =>
