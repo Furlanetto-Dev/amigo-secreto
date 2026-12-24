@@ -197,6 +197,10 @@ export const adminPitacoRevealSchema = z.object({
   confirm: z.string().optional(),
 });
 
+export const adminPitacoPotSchema = z.object({
+  potCents: z.number().int().min(0).max(100_000_000).nullable(),
+});
+
 export const livepixWebhookBodySchema = z.object({
   userId: z.string().min(1),
   clientId: z.string().min(1),

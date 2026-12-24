@@ -1,0 +1,1 @@
+ALTER TABLE "event_state" ADD COLUMN "pitaco_pot_override_cents" integer;

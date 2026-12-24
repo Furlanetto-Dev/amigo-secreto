@@ -53,6 +53,7 @@ import {
   adminCountdownSchema,
   adminLoginSchema,
   adminPitacoLockSchema,
+  adminPitacoPotSchema,
   adminPitacoRevealSchema,
   chatMessageBodySchema,
   encryptedEnvelopeSchema,
@@ -1131,7 +1132,7 @@ export function createApp(deps: {
       reveal = { officialPairs, ranking };
     }
 
-    const potCents = entries.reduce((sum, e) => sum + e.paymentAmountCents, 0);
+    const { potCents } = computePitacoPot(entries, state.pitacoPotOverrideCents);
     const submittedGuessesCount = entries.filter((e) => e.guesses !== null).length;
     const livepixPageUrl = await resolveLivePixPageUrl();
 
@@ -1499,6 +1500,24 @@ export function createApp(deps: {
     return c.json({ ok: true });
   });
 
+  const canOverridePitacoPot =
+    Boolean(config.publicBaseUrl?.includes("staging.")) ||
+    config.pitacoEntryFeeCents < 2000 ||
+    config.nodeEnv !== "production";
+
+  function computePitacoPot(
+    entries: Array<{ paymentAmountCents: number }>,
+    overrideCents: number | null,
+  ) {
+    const realPotCents = entries.reduce((sum, e) => sum + e.paymentAmountCents, 0);
+    const potOverrideCents = canOverridePitacoPot ? overrideCents : null;
+    return {
+      realPotCents,
+      potOverrideCents,
+      potCents: potOverrideCents ?? realPotCents,
+    };
+  }
+
   async function requireAdmin(c: Context) {
     return findValidSession(db, "admin", readAuthCookie(c, ADMIN_COOKIE));
   }
@@ -1510,11 +1529,18 @@ export function createApp(deps: {
     const state = await getEventStateRow(db);
     const participants = await listPublicParticipants(db);
     const entries = await db.select().from(pitacoEntries);
+    const { potCents, realPotCents, potOverrideCents } = computePitacoPot(
+      entries,
+      state.pitacoPotOverrideCents,
+    );
 
     const pitaco: AdminPitacoOverview = {
       entryFeeCents: config.pitacoEntryFeeCents,
       livepixConfigured: livepixClient !== null,
-      potCents: entries.reduce((sum, e) => sum + e.paymentAmountCents, 0),
+      potCents,
+      realPotCents,
+      potOverrideCents,
+      canOverridePot: canOverridePitacoPot,
       paidCount: entries.length,
       submittedGuessesCount: entries.filter((e) => e.guesses !== null).length,
       lockedAt: state.pitacoLockedAt?.toISOString() ?? null,
@@ -1535,6 +1561,29 @@ export function createApp(deps: {
       participants,
       pitaco,
     });
+  });
+
+  app.put("/api/admin/pitaco/pot", async (c) => {
+    if (!(await requireAdmin(c))) {
+      return c.json({ error: "Não autenticado como admin." }, 401);
+    }
+    if (!canOverridePitacoPot) {
+      return c.json({ error: "Ajuste manual do pote só está disponível em staging." }, 403);
+    }
+    const raw = await c.req.json().catch(() => null);
+    const parsed = adminPitacoPotSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Valor do pote inválido." }, 400);
+    }
+
+    await db
+      .update(eventState)
+      .set({ pitacoPotOverrideCents: parsed.data.potCents, updatedAt: new Date() })
+      .where(eq(eventState.id, 1));
+
+    const entries = await db.select().from(pitacoEntries);
+    const pot = computePitacoPot(entries, parsed.data.potCents);
+    return c.json({ ok: true, ...pot });
   });
 
   app.post("/api/admin/pitaco/participants/:id/grant", async (c) => {
@@ -1900,6 +1949,7 @@ export function createApp(deps: {
           drawnAt: null,
           pitacoLockedAt: null,
           pitacoRevealedAt: null,
+          pitacoPotOverrideCents: null,
           updatedAt: new Date(),
         })
         .where(eq(eventState.id, 1));

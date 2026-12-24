@@ -13,7 +13,6 @@ import {
   QrCode,
   RefreshCw,
   RotateCcw,
-  SlidersHorizontal,
   Sparkles,
   Trophy,
   Unlink,
@@ -28,19 +27,6 @@ import { Avatar, Badge, Button, cardClass, cn } from "@/web/components/ui";
 const ROW_H = 58;
 const ROW_GAP = 10;
 const JACKPOT_THRESHOLD_CENTS = 7500; // > R$ 75 ativa animação de cassino no pote
-const STAGING_POT_STORAGE_KEY = "hype_pitaco_staging_pot_cents";
-const STAGING_POT_PRESETS_REAIS = [0, 50, 75, 100, 250, 500] as const;
-
-function readStagingPotOverride(): number | null {
-  try {
-    const raw = window.sessionStorage.getItem(STAGING_POT_STORAGE_KEY);
-    if (raw === null) return null;
-    const parsed = Number.parseInt(raw, 10);
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
-  } catch {
-    return null;
-  }
-}
 
 function buildDigitStrip(targetDigit: number, turns: number): number[] {
   // Índice 0 (topo) é o dígito final; a faixa desliza de baixo para cima? Não:
@@ -197,11 +183,6 @@ export function PitacoTab({ me }: { me: MeResponse }) {
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [svgWidth, setSvgWidth] = useState(260);
-  const [stagingPotOverrideCents, setStagingPotOverrideCents] = useState<number | null>(() =>
-    readStagingPotOverride(),
-  );
-  const [showStagingPotBar, setShowStagingPotBar] = useState(false);
-  const [stagingPotInput, setStagingPotInput] = useState("");
   const [reelRunId, setReelRunId] = useState(1);
   const [dragCord, setDragCord] = useState<{
     giverId: string;
@@ -373,46 +354,21 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     return () => ro.disconnect();
   }, [state?.me.hasPaid, visibleGivers.length]);
 
-  // Ambiente de staging permite simular o valor do pote e ativa animação > R$ 0 (prod: > R$ 75)
+  // Em staging ativa animação > R$ 0 (prod: > R$ 75)
   const isStagingEnv =
     window.location.hostname.startsWith("staging.") ||
     window.location.hostname === "localhost" ||
     window.location.hostname === "127.0.0.1" ||
     (state !== null && state.entryFeeCents < 2000);
-  const realPotCents = state?.potCents ?? 0;
-  const effectivePotCents =
-    isStagingEnv && stagingPotOverrideCents !== null ? stagingPotOverrideCents : realPotCents;
+  const potCents = state?.potCents ?? 0;
   const jackpotThresholdCents = isStagingEnv ? 0 : JACKPOT_THRESHOLD_CENTS;
-  const isJackpotPot = effectivePotCents > jackpotThresholdCents;
+  const isJackpotPot = potCents > jackpotThresholdCents;
 
   useEffect(() => {
     if (isJackpotPot) {
       setReelRunId((n) => n + 1);
     }
-  }, [effectivePotCents, isJackpotPot]);
-
-  function applyStagingPotReais(reais: number) {
-    const cents = Math.max(0, Math.round(reais * 100));
-    setStagingPotOverrideCents(cents);
-    setStagingPotInput(String(cents / 100));
-    setReelRunId((n) => n + 1);
-    try {
-      window.sessionStorage.setItem(STAGING_POT_STORAGE_KEY, String(cents));
-    } catch {
-      // ignora se sessionStorage indisponível
-    }
-  }
-
-  function clearStagingPotOverride() {
-    setStagingPotOverrideCents(null);
-    setStagingPotInput(String(realPotCents / 100));
-    setReelRunId((n) => n + 1);
-    try {
-      window.sessionStorage.removeItem(STAGING_POT_STORAGE_KEY);
-    } catch {
-      // ignora
-    }
-  }
+  }, [potCents, isJackpotPot]);
 
   // Listeners globais enquanto o usuário clica e arrasta uma corda
   const isDragging = dragCord !== null;
@@ -862,80 +818,8 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                 <Trophy className="h-3 w-3" />
                 BOLÃO DO PITACO
               </Badge>
-              <div className="flex items-center gap-2">
-                <Badge tone={isJackpotPot ? "warn" : "neutral"}>
-                  Pote atual: {formatBrl(effectivePotCents)}
-                </Badge>
-                {isStagingEnv ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStagingPotInput(String(effectivePotCents / 100));
-                      setShowStagingPotBar((v) => !v);
-                    }}
-                    className="inline-flex h-6 items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-2 font-mono text-[10px] font-medium text-warn transition-colors hover:bg-warn/20"
-                  >
-                    <SlidersHorizontal className="h-3 w-3" />
-                    Setar pote
-                  </button>
-                ) : null}
-              </div>
+              <Badge tone="neutral">Pote atual: {formatBrl(potCents)}</Badge>
             </div>
-
-            {isStagingEnv && showStagingPotBar ? (
-              <div className="space-y-2 rounded-lg border border-warn/35 bg-warn/[0.06] p-3">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const parsed = Number(stagingPotInput.replace(",", "."));
-                    if (Number.isFinite(parsed) && parsed >= 0) {
-                      applyStagingPotReais(parsed);
-                    }
-                  }}
-                  className="flex flex-wrap items-center gap-2"
-                >
-                  <span className="font-mono text-[11px] text-warn">Staging · Pote (R$):</span>
-                  <input
-                    type="number"
-                    min={0}
-                    step="1"
-                    value={stagingPotInput}
-                    onChange={(e) => setStagingPotInput(e.target.value)}
-                    className="h-8 w-24 rounded-md border border-line-hi bg-canvas px-2.5 font-mono text-[12px] text-ink outline-none focus:border-warn"
-                    placeholder="100"
-                  />
-                  <Button type="submit" variant="secondary" size="sm">
-                    Aplicar
-                  </Button>
-                  {stagingPotOverrideCents !== null ? (
-                    <button
-                      type="button"
-                      onClick={clearStagingPotOverride}
-                      className="font-mono text-[11px] text-soft underline underline-offset-4 hover:text-ink"
-                    >
-                      Real ({formatBrl(realPotCents)})
-                    </button>
-                  ) : null}
-                </form>
-                <div className="flex flex-wrap gap-1.5">
-                  {STAGING_POT_PRESETS_REAIS.map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => applyStagingPotReais(val)}
-                      className={cn(
-                        "rounded border px-2 py-0.5 font-mono text-[10px] transition-colors",
-                        effectivePotCents === val * 100
-                          ? "border-warn bg-warn/20 text-warn"
-                          : "border-line-hi bg-surface text-soft hover:text-ink",
-                      )}
-                    >
-                      R$ {val}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
 
             <div className="space-y-1.5">
               <h1 className="type-heading text-ink">
@@ -993,18 +877,11 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                     </button>
                   </div>
 
-                  {/* Instruções com box inline clicável estilo GitHub/Cloudflare + QR Code */}
-                  <div className="space-y-3 rounded-lg border border-line-hi bg-panel p-4">
-                    <p className="text-[13px] leading-relaxed text-soft">
-                      Clique para copiar seu nome {inlineCopyChip}, cole exatamente no campo{" "}
-                      <strong className="text-ink">Nome</strong> do LivePix e envie{" "}
-                      <strong className="text-secreto">{formatBrl(state.entryFeeCents)}</strong>{" "}
-                      para liberar seu acesso automaticamente.
-                    </p>
-
+                  {/* QR Code + instrução curta em cima do botão (clicar no botão já copia o nome) */}
+                  <div className="rounded-lg border border-line-hi bg-panel p-4">
                     {state.livepixPageUrl ? (
-                      <div className="flex flex-col items-center gap-4 pt-1 sm:flex-row sm:items-start">
-                        <div className="flex h-[156px] w-[156px] shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line-hi bg-ink p-2">
+                      <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
+                        <div className="flex h-[144px] w-[144px] shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line-hi bg-ink p-2">
                           {qrDataUrl ? (
                             <img
                               src={qrDataUrl}
@@ -1015,31 +892,33 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                             <QrCode className="h-10 w-10 text-on-accent/40" />
                           )}
                         </div>
-                        <div className="flex-1 space-y-2.5 text-[12px] text-soft">
-                          <p>
-                            Escaneie o QR Code ao lado com a câmera do celular ou abra o LivePix
-                            pelo botão abaixo.
+                        <div className="flex-1 space-y-3 text-center sm:text-left">
+                          <p className="text-[13px] leading-relaxed text-soft">
+                            Use {inlineCopyChip} no campo <strong className="text-ink">Nome</strong>{" "}
+                            e envie{" "}
+                            <strong className="text-secreto">
+                              {formatBrl(state.entryFeeCents)}
+                            </strong>{" "}
+                            no LivePix.
                           </p>
                           <a
                             href={state.livepixPageUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-line-hi bg-surface px-3 text-[13px] font-semibold text-ink transition-colors hover:bg-surface-hi"
+                            onClick={() => void handleCopyMyName()}
+                            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md border border-line-hi bg-surface px-3 text-[13px] font-semibold text-ink transition-colors hover:bg-surface-hi"
                           >
                             Abrir LivePix
                             <ExternalLink className="h-3.5 w-3.5" />
                           </a>
-                          <p className="font-mono text-[10px] text-faint break-all">
-                            {state.livepixPageUrl}
-                          </p>
                         </div>
                       </div>
                     ) : (
-                      <p className="text-[12px] text-soft">
-                        Faça o Pix de{" "}
-                        <strong className="text-ink">{formatBrl(state.entryFeeCents)}</strong> no
-                        LivePix do organizador usando {inlineCopyChip} no campo{" "}
-                        <strong className="text-ink">Nome</strong> e avise para liberar no painel.
+                      <p className="text-[13px] text-soft">
+                        Use {inlineCopyChip} no campo <strong className="text-ink">Nome</strong> e
+                        envie{" "}
+                        <strong className="text-secreto">{formatBrl(state.entryFeeCents)}</strong>{" "}
+                        no LivePix do organizador.
                       </p>
                     )}
                   </div>
@@ -1129,7 +1008,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
             </span>
             <span className="font-mono text-[11px] text-faint">·</span>
             <span className="font-mono text-[11px] font-semibold text-secreto">
-              Pote {formatBrl(effectivePotCents)}
+              Pote {formatBrl(potCents)}
             </span>
             <span className="font-mono text-[11px] text-faint">·</span>
             <span className="font-mono text-[11px] text-soft">
@@ -1148,26 +1027,6 @@ export function PitacoTab({ me }: { me: MeResponse }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isStagingEnv ? (
-            <button
-              type="button"
-              onClick={() => {
-                setStagingPotInput(String(effectivePotCents / 100));
-                setShowStagingPotBar((v) => !v);
-              }}
-              className={cn(
-                "inline-flex h-9 items-center gap-1.5 rounded-md border px-3 font-mono text-[11px] transition-colors",
-                showStagingPotBar || stagingPotOverrideCents !== null
-                  ? "border-warn/60 bg-warn/15 text-warn"
-                  : "border-warn/35 bg-warn/[0.06] text-warn hover:bg-warn/15",
-              )}
-              title="Simular valor do pote em staging"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              Setar pote
-            </button>
-          ) : null}
-
           <Badge tone={isComplete ? "ok" : "neutral"}>
             {filledEditable}/{totalEditable} pares
           </Badge>
@@ -1220,63 +1079,6 @@ export function PitacoTab({ me }: { me: MeResponse }) {
           )}
         </div>
       </div>
-
-      {/* Barra de controle do pote (somente staging) */}
-      {isStagingEnv && showStagingPotBar ? (
-        <div
-          className={`${cardClass} flex flex-wrap items-center justify-between gap-3 border-warn/35 bg-warn/[0.05] px-5 py-3 animate-fade-in`}
-        >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const parsed = Number(stagingPotInput.replace(",", "."));
-              if (Number.isFinite(parsed) && parsed >= 0) {
-                applyStagingPotReais(parsed);
-              }
-            }}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <span className="font-mono text-[11px] font-semibold text-warn">
-              STAGING · POTE (R$)
-            </span>
-            <input
-              type="number"
-              min={0}
-              step="1"
-              value={stagingPotInput}
-              onChange={(e) => setStagingPotInput(e.target.value)}
-              className="h-8 w-24 rounded-md border border-line-hi bg-canvas px-2.5 font-mono text-[12px] text-ink outline-none focus:border-warn"
-              placeholder="100"
-            />
-            <Button type="submit" variant="secondary" size="sm">
-              Aplicar
-            </Button>
-            {stagingPotOverrideCents !== null ? (
-              <Button type="button" variant="ghost" size="sm" onClick={clearStagingPotOverride}>
-                Usar real ({formatBrl(realPotCents)})
-              </Button>
-            ) : null}
-          </form>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {STAGING_POT_PRESETS_REAIS.map((val) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => applyStagingPotReais(val)}
-                className={cn(
-                  "rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors",
-                  effectivePotCents === val * 100
-                    ? "border-warn bg-warn/20 text-warn"
-                    : "border-line-hi bg-surface text-soft hover:text-ink",
-                )}
-              >
-                R$ {val}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
 
       {/* Tabuleiro de Conexões (click OU click-and-drag) */}
       <div
@@ -1431,7 +1233,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                     )}
                   >
                     <CasinoPotDisplay
-                      formatted={formatBrl(effectivePotCents)}
+                      formatted={formatBrl(potCents)}
                       animate={isJackpotPot}
                       runId={reelRunId}
                     />

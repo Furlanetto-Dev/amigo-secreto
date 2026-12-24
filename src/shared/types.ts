@@ -153,6 +153,9 @@ export interface AdminPitacoOverview {
   entryFeeCents: number;
   livepixConfigured: boolean;
   potCents: number;
+  realPotCents: number;
+  potOverrideCents: number | null;
+  canOverridePot: boolean;
   paidCount: number;
   submittedGuessesCount: number;
   lockedAt: string | null;

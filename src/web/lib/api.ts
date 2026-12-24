@@ -242,6 +242,17 @@ export const api = {
       },
     ),
 
+  adminSetPitacoPot: (potCents: number | null) =>
+    request<{
+      ok: true;
+      potCents: number;
+      realPotCents: number;
+      potOverrideCents: number | null;
+    }>("/api/admin/pitaco/pot", {
+      method: "PUT",
+      body: JSON.stringify({ potCents }),
+    }),
+
   adminRegisterLivePixWebhook: () =>
     request<{ ok: true; id: string; created: boolean; url: string }>(
       "/api/admin/pitaco/register-webhook",

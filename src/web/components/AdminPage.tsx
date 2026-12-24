@@ -11,6 +11,7 @@ import {
   LogOut,
   RotateCcw,
   Shuffle,
+  SlidersHorizontal,
   Trash2,
   Trophy,
   Unlock,
@@ -45,6 +46,8 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
   const [revealConfirmText, setRevealConfirmText] = useState("");
   const [showRevealConfirm, setShowRevealConfirm] = useState(false);
   const [pitacoBusyId, setPitacoBusyId] = useState<string | null>(null);
+  const [potInputReais, setPotInputReais] = useState("");
+  const [showPotOverride, setShowPotOverride] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,6 +72,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
       setRevealInput(isoToLocalDateTimeInput(data.revealAt));
       setParticipants(data.participants);
       setPitaco(data.pitaco);
+      setPotInputReais(String(data.pitaco.potCents / 100));
       setAuthed(true);
       setError(null);
     } catch (err) {
@@ -325,6 +329,25 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
       await loadOverview();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Erro ao ocultar revelação.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSetPitacoPot(potCents: number | null) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminSetPitacoPot(potCents);
+      setNotice(
+        res.potOverrideCents === null
+          ? `Pote voltou para o valor real (R$ ${(res.realPotCents / 100).toLocaleString("pt-BR")}).`
+          : `Pote global em staging definido para R$ ${(res.potCents / 100).toLocaleString("pt-BR")}.`,
+      );
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao ajustar valor do pote.");
     } finally {
       setBusy(false);
     }
@@ -656,6 +679,11 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                   <strong className="font-mono text-secreto">
                     R$ {(pitaco.potCents / 100).toLocaleString("pt-BR")}
                   </strong>{" "}
+                  {pitaco.potOverrideCents !== null ? (
+                    <span className="font-mono text-[11px] text-warn">
+                      (override global · real: R$ {(pitaco.realPotCents / 100).toLocaleString("pt-BR")})
+                    </span>
+                  ) : null}{" "}
                   <span className="text-soft">
                     · {pitaco.paidCount}/{participants.length} pagos ·{" "}
                     {pitaco.submittedGuessesCount} palpites arquivados
@@ -730,7 +758,79 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                   Registrar webhook LivePix
                 </Button>
               ) : null}
+
+              {pitaco.canOverridePot ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setShowPotOverride((v) => !v)}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-warn" />
+                  Setar pote (staging)
+                </Button>
+              ) : null}
             </div>
+
+            {pitaco.canOverridePot && showPotOverride ? (
+              <div className="space-y-3 rounded-lg border border-warn/35 bg-warn/[0.06] p-4">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsed = Number(potInputReais.replace(",", "."));
+                    if (Number.isFinite(parsed) && parsed >= 0) {
+                      void handleSetPitacoPot(Math.round(parsed * 100));
+                    }
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-warn">
+                    STAGING · POTE GLOBAL (R$)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={potInputReais}
+                    onChange={(e) => setPotInputReais(e.target.value)}
+                    className={`${inputClass} h-9 w-28 font-mono text-[13px]`}
+                    placeholder="100"
+                  />
+                  <Button type="submit" variant="primary" size="sm" disabled={busy}>
+                    Aplicar globalmente
+                  </Button>
+                  {pitaco.potOverrideCents !== null ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void handleSetPitacoPot(null)}
+                    >
+                      Voltar ao real (R$ {(pitaco.realPotCents / 100).toLocaleString("pt-BR")})
+                    </Button>
+                  ) : null}
+                </form>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[0, 50, 75, 100, 250, 500].map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSetPitacoPot(val * 100)}
+                      className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                        pitaco.potCents === val * 100
+                          ? "border-warn bg-warn/20 text-warn"
+                          : "border-line-hi bg-surface text-soft hover:text-ink"
+                      }`}
+                    >
+                      R$ {val}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             {showRevealConfirm && !pitaco.revealedAt ? (
               <form

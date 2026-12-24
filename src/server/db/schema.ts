@@ -29,6 +29,7 @@ export const eventState = pgTable("event_state", {
   revealAt: timestamp("reveal_at", { withTimezone: true }),
   pitacoLockedAt: timestamp("pitaco_locked_at", { withTimezone: true }),
   pitacoRevealedAt: timestamp("pitaco_revealed_at", { withTimezone: true }),
+  pitacoPotOverrideCents: integer("pitaco_pot_override_cents"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
