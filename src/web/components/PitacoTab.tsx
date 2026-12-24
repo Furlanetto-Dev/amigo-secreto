@@ -1128,12 +1128,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
               {isLocked ? "Pitaco Travado · Aguardando Revelação" : "Bolão do Pitaco"}
             </span>
             <span className="font-mono text-[11px] text-faint">·</span>
-            <span
-              className={cn(
-                "font-mono text-[11px]",
-                isJackpotPot ? "hs-jackpot-pill font-semibold" : "text-secreto",
-              )}
-            >
+            <span className="font-mono text-[11px] font-semibold text-secreto">
               Pote {formatBrl(effectivePotCents)}
             </span>
             <span className="font-mono text-[11px] text-faint">·</span>
@@ -1426,27 +1421,12 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                   aria-hidden="true"
                   className="pointer-events-none sticky top-44 flex flex-col items-center justify-center py-10 select-none"
                 >
-                  {isJackpotPot ? (
-                    <div
-                      className="hs-jackpot-aura pointer-events-none absolute h-28 w-52 rounded-full blur-2xl"
-                      style={{
-                        background:
-                          "radial-gradient(circle, rgb(245 183 79 / 0.24) 0%, rgb(70 211 154 / 0.14) 50%, transparent 75%)",
-                      }}
-                    />
-                  ) : null}
-
-                  <span
-                    className={cn(
-                      "relative font-mono text-[10px] uppercase tracking-[0.22em]",
-                      isJackpotPot ? "text-warn/70" : "text-faint/55",
-                    )}
-                  >
+                  <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-faint/55">
                     {isJackpotPot ? "POTE ACUMULADO" : "POTE DO BOLÃO"}
                   </span>
                   <span
                     className={cn(
-                      "relative mt-1 font-mono text-[38px] font-semibold tracking-tight sm:text-[48px]",
+                      "mt-1 font-mono text-[38px] font-semibold tracking-tight sm:text-[48px]",
                       isJackpotPot ? "hs-jackpot-pulse" : "text-secreto/22",
                     )}
                   >
@@ -1456,7 +1436,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                       runId={reelRunId}
                     />
                   </span>
-                  <span className="relative mt-0.5 font-mono text-[10px] text-faint/55">
+                  <span className="mt-0.5 font-mono text-[10px] text-faint/55">
                     {state.paidUserIds.length}/{players.length} no bolão
                   </span>
                 </div>
