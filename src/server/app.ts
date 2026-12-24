@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import {
   AnonymizerError,
@@ -9,6 +9,11 @@ import {
   createUserRateLimiter,
   type AnonymizeMessageFn,
 } from "@/server/anonymizer";
+import {
+  createLivePixClient,
+  LivePixError,
+  type LivePixClient,
+} from "@/server/livepix";
 import {
   ADMIN_COOKIE,
   clearAuthCookie,
@@ -30,24 +35,39 @@ import {
   draws,
   eventState,
   passwordResetTokens,
+  pitacoEntries,
+  pitacoPayments,
   sessions,
   users,
 } from "@/server/db/schema";
 import { importRsaPublicKey } from "@/shared/crypto";
 import { generateDerangement } from "@/shared/draw";
+import { areGuessesEqual, scorePitacoRanking, validatePitacoGuesses } from "@/shared/pitaco";
 import {
   adminCountdownSchema,
   adminLoginSchema,
+  adminPitacoLockSchema,
+  adminPitacoRevealSchema,
   chatMessageBodySchema,
   encryptedEnvelopeSchema,
   gateUnlockSchema,
   giftStatusBodySchema,
+  livepixWebhookBodySchema,
   loginBodySchema,
   loginChallengeSchema,
   passwordResetCompleteSchema,
+  pitacoGuessesBodySchema,
   registerBodySchema,
 } from "@/shared/schemas";
-import type { BuildMeta, ChatChannel, ChatMessageDto, MeResponse, PublicParticipant } from "@/shared/types";
+import type {
+  AdminPitacoOverview,
+  BuildMeta,
+  ChatChannel,
+  ChatMessageDto,
+  MeResponse,
+  PitacoStateResponse,
+  PublicParticipant,
+} from "@/shared/types";
 
 const GATE_TTL = 60 * 60 * 24 * 30; // 30 dias
 const USER_TTL = 60 * 60 * 24 * 14; // 14 dias
@@ -127,6 +147,7 @@ export function createApp(deps: {
   config: AppConfig;
   webDistDir?: string;
   anonymizeMessage?: AnonymizeMessageFn;
+  livepixClient?: LivePixClient;
 }) {
   const { db, config } = deps;
   const webDistDir = deps.webDistDir ?? resolve(process.cwd(), "dist/web");
@@ -139,10 +160,60 @@ export function createApp(deps: {
           model: config.geminiModel,
         })
       : null);
+  const livepixClient: LivePixClient | null =
+    deps.livepixClient ??
+    (config.livepixClientId && config.livepixClientSecret
+      ? createLivePixClient({
+          clientId: config.livepixClientId,
+          clientSecret: config.livepixClientSecret,
+        })
+      : null);
   const anonymizeRateLimiter = createUserRateLimiter({
     maxRequests: 20,
     windowMs: 60_000,
   });
+
+  function resolvePublicBaseUrl(c: Context): string {
+    if (config.publicBaseUrl) return config.publicBaseUrl;
+    const origin = c.req.header("origin")?.trim();
+    if (origin && /^https?:\/\//i.test(origin)) return origin.replace(/\/+$/, "");
+    const proto = c.req.header("x-forwarded-proto") || "http";
+    const host = c.req.header("x-forwarded-host") || c.req.header("host") || `localhost:${config.port}`;
+    return `${proto}://${host}`;
+  }
+
+  async function markLivePixPaymentPaid(params: {
+    paymentRow: typeof pitacoPayments.$inferSelect;
+    livepixPaymentId: string;
+    livepixProof: string;
+    amountCents: number;
+  }) {
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      await tx
+        .update(pitacoPayments)
+        .set({
+          status: "paid",
+          livepixPaymentId: params.livepixPaymentId,
+          livepixProof: params.livepixProof || null,
+          paidAt: now,
+        })
+        .where(eq(pitacoPayments.id, params.paymentRow.id));
+
+      await tx
+        .insert(pitacoEntries)
+        .values({
+          userId: params.paymentRow.userId,
+          paidAt: now,
+          paymentSource: "livepix",
+          paymentAmountCents: params.amountCents,
+          livepixPaymentId: params.livepixPaymentId,
+          livepixReference: params.paymentRow.reference,
+          updatedAt: now,
+        })
+        .onConflictDoNothing({ target: pitacoEntries.userId });
+    });
+  }
 
   const app = new Hono();
 
@@ -908,6 +979,356 @@ export function createApp(deps: {
     return c.json({ message }, 201);
   });
 
+  // --- Bolão do Pitaco (/api/pitaco/* e webhook LivePix) ---
+
+  app.get("/api/pitaco", async (c) => {
+    const auth = await requireUser(c);
+    if (auth.error || !auth.user) return auth.error!;
+    const currentUser = auth.user;
+
+    const state = await getEventStateRow(db);
+    if (state.phase !== "drawn") {
+      return c.json({ error: "O Pitaco abre assim que o sorteio for realizado." }, 409);
+    }
+
+    const entries = await db.select().from(pitacoEntries);
+    const myEntry = entries.find((e) => e.userId === currentUser.id) ?? null;
+
+    let pendingCheckoutUrl: string | null = null;
+    if (!myEntry) {
+      const [pending] = await db
+        .select({ checkoutUrl: pitacoPayments.checkoutUrl })
+        .from(pitacoPayments)
+        .where(
+          and(
+            eq(pitacoPayments.userId, currentUser.id),
+            eq(pitacoPayments.status, "pending"),
+          ),
+        )
+        .orderBy(desc(pitacoPayments.createdAt))
+        .limit(1);
+      pendingCheckoutUrl = pending?.checkoutUrl ?? null;
+    }
+
+    let reveal: PitacoStateResponse["reveal"] = null;
+    if (state.pitacoRevealedAt) {
+      const allUsers = await db
+        .select({ id: users.id, username: users.username })
+        .from(users)
+        .orderBy(asc(users.createdAt));
+      const nameMap = new Map(allUsers.map((u) => [u.id, u.username]));
+      const allDraws = await db.select().from(draws);
+
+      const officialPairs = allDraws
+        .map((d) => ({
+          giverId: d.giverId,
+          giverUsername: nameMap.get(d.giverId) ?? "?",
+          receiverId: d.receiverId,
+          receiverUsername: nameMap.get(d.receiverId) ?? "?",
+        }))
+        .sort((a, b) => a.giverUsername.localeCompare(b.giverUsername, "pt-BR"));
+
+      const ranking = scorePitacoRanking({
+        entries: entries.map((e) => ({
+          userId: e.userId,
+          username: nameMap.get(e.userId) ?? "?",
+          guesses: e.guesses,
+          guessesSavedAt: e.guessesSavedAt?.toISOString() ?? null,
+        })),
+        officialDraws: allDraws.map((d) => ({
+          giverId: d.giverId,
+          receiverId: d.receiverId,
+        })),
+      });
+
+      reveal = { officialPairs, ranking };
+    }
+
+    const potCents = entries.reduce((sum, e) => sum + e.paymentAmountCents, 0);
+    const submittedGuessesCount = entries.filter((e) => e.guesses !== null).length;
+
+    const payload: PitacoStateResponse = {
+      entryFeeCents: config.pitacoEntryFeeCents,
+      livepixConfigured: livepixClient !== null,
+      potCents,
+      paidUserIds: entries.map((e) => e.userId),
+      submittedGuessesCount,
+      lockedAt: state.pitacoLockedAt?.toISOString() ?? null,
+      revealedAt: state.pitacoRevealedAt?.toISOString() ?? null,
+      me: {
+        hasPaid: myEntry !== null,
+        paymentSource: myEntry?.paymentSource ?? null,
+        paidAt: myEntry?.paidAt.toISOString() ?? null,
+        pendingCheckoutUrl,
+        guesses: myEntry?.guesses ?? null,
+        guessesSavedAt: myEntry?.guessesSavedAt?.toISOString() ?? null,
+      },
+      reveal,
+    };
+
+    return c.json(payload);
+  });
+
+  app.post("/api/pitaco/checkout", async (c) => {
+    const auth = await requireUser(c);
+    if (auth.error || !auth.user) return auth.error!;
+    const currentUser = auth.user;
+
+    const state = await getEventStateRow(db);
+    if (state.phase !== "drawn") {
+      return c.json({ error: "O Pitaco abre assim que o sorteio for realizado." }, 409);
+    }
+    if (state.pitacoRevealedAt) {
+      return c.json({ error: "O Pitaco já foi revelado." }, 409);
+    }
+
+    const [existingEntry] = await db
+      .select({ userId: pitacoEntries.userId })
+      .from(pitacoEntries)
+      .where(eq(pitacoEntries.userId, currentUser.id))
+      .limit(1);
+    if (existingEntry) {
+      return c.json({ error: "Seu acesso ao Pitaco já está liberado." }, 409);
+    }
+
+    if (!livepixClient) {
+      return c.json(
+        {
+          error:
+            "O checkout automático do LivePix ainda não foi configurado. Peça ao organizador para liberar seu acesso no painel.",
+        },
+        503,
+      );
+    }
+
+    const redirectUrl = `${resolvePublicBaseUrl(c)}/?tab=pitaco&pitaco=paid`;
+    try {
+      const created = await livepixClient.createPayment({
+        amountCents: config.pitacoEntryFeeCents,
+        currency: "BRL",
+        redirectUrl,
+      });
+
+      await db.insert(pitacoPayments).values({
+        userId: currentUser.id,
+        reference: created.reference,
+        checkoutUrl: created.redirectUrl,
+        amountCents: config.pitacoEntryFeeCents,
+        status: "pending",
+      });
+
+      return c.json(
+        {
+          reference: created.reference,
+          checkoutUrl: created.redirectUrl,
+        },
+        201,
+      );
+    } catch (err) {
+      if (err instanceof LivePixError) {
+        return c.json({ error: err.message }, err.status as 502);
+      }
+      throw err;
+    }
+  });
+
+  app.post("/api/pitaco/sync-payment", async (c) => {
+    const auth = await requireUser(c);
+    if (auth.error || !auth.user) return auth.error!;
+    const currentUser = auth.user;
+
+    const [existingEntry] = await db
+      .select({ userId: pitacoEntries.userId })
+      .from(pitacoEntries)
+      .where(eq(pitacoEntries.userId, currentUser.id))
+      .limit(1);
+    if (existingEntry) {
+      return c.json({ paid: true });
+    }
+
+    if (!livepixClient) {
+      return c.json({ paid: false });
+    }
+
+    const pendingRows = await db
+      .select()
+      .from(pitacoPayments)
+      .where(
+        and(
+          eq(pitacoPayments.userId, currentUser.id),
+          eq(pitacoPayments.status, "pending"),
+        ),
+      )
+      .orderBy(desc(pitacoPayments.createdAt))
+      .limit(5);
+
+    for (const row of pendingRows) {
+      try {
+        const found = await livepixClient.findPaymentByReference(row.reference);
+        if (
+          found &&
+          found.currency.toUpperCase() === "BRL" &&
+          found.amount >= row.amountCents
+        ) {
+          await markLivePixPaymentPaid({
+            paymentRow: row,
+            livepixPaymentId: found.id,
+            livepixProof: found.proof,
+            amountCents: found.amount,
+          });
+          return c.json({ paid: true });
+        }
+      } catch (err) {
+        if (err instanceof LivePixError) {
+          return c.json({ error: err.message }, err.status as 502);
+        }
+        throw err;
+      }
+    }
+
+    return c.json({ paid: false });
+  });
+
+  app.put("/api/pitaco/guesses", async (c) => {
+    const auth = await requireUser(c);
+    if (auth.error || !auth.user) return auth.error!;
+    const currentUser = auth.user;
+
+    const state = await getEventStateRow(db);
+    if (state.phase !== "drawn") {
+      return c.json({ error: "O Pitaco só funciona após o sorteio." }, 409);
+    }
+    if (state.pitacoLockedAt || state.pitacoRevealedAt) {
+      return c.json({ error: "Os palpites do Pitaco já estão travados." }, 409);
+    }
+
+    const [entry] = await db
+      .select()
+      .from(pitacoEntries)
+      .where(eq(pitacoEntries.userId, currentUser.id))
+      .limit(1);
+    if (!entry) {
+      return c.json({ error: "Você precisa confirmar a entrada no Pitaco antes de palpitar." }, 403);
+    }
+
+    const raw = await c.req.json().catch(() => null);
+    const parsed = pitacoGuessesBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Formato de palpites inválido." }, 400);
+    }
+
+    const [myDraw] = await db
+      .select({ receiverId: draws.receiverId })
+      .from(draws)
+      .where(eq(draws.giverId, currentUser.id))
+      .limit(1);
+    if (!myDraw) {
+      return c.json({ error: "Sorteio não encontrado para sua conta." }, 404);
+    }
+
+    const allUsers = await db.select({ id: users.id }).from(users);
+    const checked = validatePitacoGuesses(parsed.data.guesses, {
+      participantIds: allUsers.map((u) => u.id),
+      ownUserId: currentUser.id,
+      ownTargetId: myDraw.receiverId,
+    });
+    if (!checked.ok) {
+      return c.json({ error: checked.error }, 400);
+    }
+
+    const now = new Date();
+    const unchanged = areGuessesEqual(entry.guesses, checked.normalized);
+    const nextSavedAt = unchanged && entry.guessesSavedAt ? entry.guessesSavedAt : now;
+
+    await db
+      .update(pitacoEntries)
+      .set({
+        guesses: checked.normalized,
+        guessesSavedAt: nextSavedAt,
+        updatedAt: now,
+      })
+      .where(eq(pitacoEntries.userId, currentUser.id));
+
+    return c.json({
+      ok: true,
+      guessesSavedAt: nextSavedAt.toISOString(),
+    });
+  });
+
+  // Webhook oficial LivePix (valida secret opcional + clientId + confirmação via GET /v2/payments/{id})
+  app.post("/api/webhooks/livepix", async (c) => {
+    if (config.livepixWebhookSecret) {
+      const provided = c.req.query("secret") ?? "";
+      const a = Buffer.from(provided, "utf8");
+      const b = Buffer.from(config.livepixWebhookSecret, "utf8");
+      if (a.length !== b.length || !timingSafeEqual(a, b)) {
+        return c.json({ error: "Segredo de webhook inválido." }, 401);
+      }
+    }
+
+    const raw = await c.req.json().catch(() => null);
+    const parsed = livepixWebhookBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Payload de webhook inválido." }, 400);
+    }
+
+    const evt = parsed.data;
+    if (config.livepixClientId && evt.clientId !== config.livepixClientId) {
+      return c.json({ error: "clientId não corresponde à aplicação." }, 403);
+    }
+
+    if (evt.event !== "new" || evt.resource.type !== "payment") {
+      return c.json({ message: "Event ignored" }, 200);
+    }
+
+    if (!livepixClient) {
+      return c.json({ error: "Cliente LivePix não configurado." }, 503);
+    }
+
+    const [paymentRow] = await db
+      .select()
+      .from(pitacoPayments)
+      .where(eq(pitacoPayments.reference, evt.resource.reference))
+      .limit(1);
+
+    if (!paymentRow) {
+      // Pagamento recebido na conta LivePix que não pertence ao Pitaco (ex.: doação comum)
+      return c.json({ message: "Reference not tracked" }, 200);
+    }
+
+    if (paymentRow.status === "paid") {
+      return c.json({ message: "Event processed successfully" }, 200);
+    }
+
+    let verified;
+    try {
+      verified = await livepixClient.getPayment(evt.resource.id);
+    } catch (err) {
+      if (err instanceof LivePixError) {
+        return c.json({ error: err.message }, 502);
+      }
+      throw err;
+    }
+
+    if (
+      !verified ||
+      verified.reference !== paymentRow.reference ||
+      verified.currency.toUpperCase() !== "BRL" ||
+      verified.amount < paymentRow.amountCents
+    ) {
+      return c.json({ error: "Pagamento não pôde ser confirmado na API LivePix." }, 400);
+    }
+
+    await markLivePixPaymentPaid({
+      paymentRow,
+      livepixPaymentId: verified.id,
+      livepixProof: verified.proof,
+      amountCents: verified.amount,
+    });
+
+    return c.json({ message: "Event processed successfully" }, 200);
+  });
+
   // --- Admin (/api/admin/*) sem spoilers ---
 
   app.post("/api/admin/login", async (c) => {
@@ -941,6 +1362,23 @@ export function createApp(deps: {
     }
     const state = await getEventStateRow(db);
     const participants = await listPublicParticipants(db);
+    const entries = await db.select().from(pitacoEntries);
+
+    const pitaco: AdminPitacoOverview = {
+      entryFeeCents: config.pitacoEntryFeeCents,
+      livepixConfigured: livepixClient !== null,
+      potCents: entries.reduce((sum, e) => sum + e.paymentAmountCents, 0),
+      paidCount: entries.length,
+      submittedGuessesCount: entries.filter((e) => e.guesses !== null).length,
+      lockedAt: state.pitacoLockedAt?.toISOString() ?? null,
+      revealedAt: state.pitacoRevealedAt?.toISOString() ?? null,
+      paidUsers: entries.map((e) => ({
+        userId: e.userId,
+        paymentSource: e.paymentSource,
+        paidAt: e.paidAt.toISOString(),
+        hasGuesses: e.guesses !== null,
+      })),
+    };
 
     return c.json({
       phase: state.phase,
@@ -948,7 +1386,155 @@ export function createApp(deps: {
       countdownAt: state.countdownAt?.toISOString() ?? null,
       revealAt: state.revealAt?.toISOString() ?? null,
       participants,
+      pitaco,
     });
+  });
+
+  app.post("/api/admin/pitaco/participants/:id/grant", async (c) => {
+    if (!(await requireAdmin(c))) {
+      return c.json({ error: "Não autenticado como admin." }, 401);
+    }
+    const state = await getEventStateRow(db);
+    if (state.phase !== "drawn") {
+      return c.json({ error: "O Pitaco só abre após o sorteio." }, 409);
+    }
+
+    const id = c.req.param("id");
+    const [user] = await db
+      .select({ id: users.id, username: users.username })
+      .from(users)
+      .where(eq(users.id, id))
+      .limit(1);
+    if (!user) {
+      return c.json({ error: "Participante não encontrado." }, 404);
+    }
+
+    const now = new Date();
+    await db
+      .insert(pitacoEntries)
+      .values({
+        userId: user.id,
+        paidAt: now,
+        paymentSource: "manual",
+        paymentAmountCents: config.pitacoEntryFeeCents,
+        updatedAt: now,
+      })
+      .onConflictDoNothing({ target: pitacoEntries.userId });
+
+    return c.json({ ok: true, username: user.username });
+  });
+
+  app.delete("/api/admin/pitaco/participants/:id/grant", async (c) => {
+    if (!(await requireAdmin(c))) {
+      return c.json({ error: "Não autenticado como admin." }, 401);
+    }
+    const state = await getEventStateRow(db);
+    if (state.pitacoRevealedAt) {
+      return c.json({ error: "Não é possível remover participante após revelar o Pitaco." }, 409);
+    }
+
+    const id = c.req.param("id");
+    await db.delete(pitacoEntries).where(eq(pitacoEntries.userId, id));
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/admin/pitaco/lock", async (c) => {
+    if (!(await requireAdmin(c))) {
+      return c.json({ error: "Não autenticado como admin." }, 401);
+    }
+    const state = await getEventStateRow(db);
+    if (state.phase !== "drawn") {
+      return c.json({ error: "O sorteio ainda não foi realizado." }, 409);
+    }
+    const raw = await c.req.json().catch(() => null);
+    const parsed = adminPitacoLockSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Parâmetro inválido." }, 400);
+    }
+    if (!parsed.data.locked && state.pitacoRevealedAt) {
+      return c.json({ error: "Oculte a revelação antes de destravar os palpites." }, 409);
+    }
+
+    const nextLockedAt = parsed.data.locked ? new Date() : null;
+    await db
+      .update(eventState)
+      .set({ pitacoLockedAt: nextLockedAt, updatedAt: new Date() })
+      .where(eq(eventState.id, 1));
+
+    return c.json({ ok: true, lockedAt: nextLockedAt?.toISOString() ?? null });
+  });
+
+  app.post("/api/admin/pitaco/reveal", async (c) => {
+    if (!(await requireAdmin(c))) {
+      return c.json({ error: "Não autenticado como admin." }, 401);
+    }
+    const state = await getEventStateRow(db);
+    if (state.phase !== "drawn") {
+      return c.json({ error: "O sorteio ainda não foi realizado." }, 409);
+    }
+    const raw = await c.req.json().catch(() => null);
+    const parsed = adminPitacoRevealSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Parâmetro inválido." }, 400);
+    }
+
+    if (parsed.data.revealed) {
+      if (parsed.data.confirm !== "REVELAR") {
+        return c.json({ error: 'Confirme enviando {"revealed":true,"confirm":"REVELAR"}.' }, 400);
+      }
+      const now = new Date();
+      const lockedAt = state.pitacoLockedAt ?? now;
+      await db
+        .update(eventState)
+        .set({ pitacoLockedAt: lockedAt, pitacoRevealedAt: now, updatedAt: now })
+        .where(eq(eventState.id, 1));
+
+      return c.json({
+        ok: true,
+        lockedAt: lockedAt.toISOString(),
+        revealedAt: now.toISOString(),
+      });
+    }
+
+    await db
+      .update(eventState)
+      .set({ pitacoRevealedAt: null, updatedAt: new Date() })
+      .where(eq(eventState.id, 1));
+
+    return c.json({
+      ok: true,
+      lockedAt: state.pitacoLockedAt?.toISOString() ?? null,
+      revealedAt: null,
+    });
+  });
+
+  app.post("/api/admin/pitaco/register-webhook", async (c) => {
+    if (!(await requireAdmin(c))) {
+      return c.json({ error: "Não autenticado como admin." }, 401);
+    }
+    if (!livepixClient) {
+      return c.json({ error: "LIVEPIX_CLIENT_ID e LIVEPIX_CLIENT_SECRET não configurados." }, 503);
+    }
+    const baseUrl = resolvePublicBaseUrl(c);
+    const secretQuery = config.livepixWebhookSecret
+      ? `?secret=${encodeURIComponent(config.livepixWebhookSecret)}`
+      : "";
+    const webhookUrl = `${baseUrl}/api/webhooks/livepix${secretQuery}`;
+
+    try {
+      const result = await livepixClient.ensureWebhook(webhookUrl);
+      return c.json({
+        ok: true,
+        id: result.id,
+        created: result.created,
+        url: `${baseUrl}/api/webhooks/livepix`,
+      });
+    } catch (err) {
+      if (err instanceof LivePixError) {
+        return c.json({ error: err.message }, err.status as 502);
+      }
+      throw err;
+    }
   });
 
   app.put("/api/admin/countdown", async (c) => {
@@ -1122,6 +1708,8 @@ export function createApp(deps: {
 
     await db.transaction(async (tx) => {
       await tx.delete(chatMessages);
+      await tx.delete(pitacoPayments);
+      await tx.delete(pitacoEntries);
       await tx.delete(draws);
       await tx
         .update(users)
@@ -1133,7 +1721,13 @@ export function createApp(deps: {
         });
       await tx
         .update(eventState)
-        .set({ phase: "open", drawnAt: null, updatedAt: new Date() })
+        .set({
+          phase: "open",
+          drawnAt: null,
+          pitacoLockedAt: null,
+          pitacoRevealedAt: null,
+          updatedAt: new Date(),
+        })
         .where(eq(eventState.id, 1));
     });
 

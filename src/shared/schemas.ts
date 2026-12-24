@@ -183,3 +183,27 @@ export const shippingProfileSchema = z
       });
     }
   });
+
+export const pitacoGuessesBodySchema = z.object({
+  guesses: z.record(z.string().uuid(), z.string().uuid()),
+});
+
+export const adminPitacoLockSchema = z.object({
+  locked: z.boolean(),
+});
+
+export const adminPitacoRevealSchema = z.object({
+  revealed: z.boolean(),
+  confirm: z.string().optional(),
+});
+
+export const livepixWebhookBodySchema = z.object({
+  userId: z.string().min(1),
+  clientId: z.string().min(1),
+  event: z.string().min(1),
+  resource: z.object({
+    id: z.string().min(1),
+    reference: z.string().min(1),
+    type: z.string().min(1),
+  }),
+});

@@ -1,4 +1,5 @@
 import type {
+  AdminPitacoOverview,
   BuildMeta,
   ChatAnonymizeResponse,
   ChatChannel,
@@ -9,6 +10,8 @@ import type {
   GiftSentStatus,
   KeyMode,
   MeResponse,
+  PitacoGuessMap,
+  PitacoStateResponse,
   PublicParticipant,
 } from "@/shared/types";
 
@@ -175,6 +178,24 @@ export const api = {
       body: JSON.stringify({ body }),
     }),
 
+  getPitaco: () => request<PitacoStateResponse>("/api/pitaco"),
+
+  createPitacoCheckout: () =>
+    request<{ reference: string; checkoutUrl: string }>("/api/pitaco/checkout", {
+      method: "POST",
+    }),
+
+  syncPitacoPayment: () =>
+    request<{ paid: boolean }>("/api/pitaco/sync-payment", {
+      method: "POST",
+    }),
+
+  savePitacoGuesses: (guesses: PitacoGuessMap) =>
+    request<{ ok: true; guessesSavedAt: string }>("/api/pitaco/guesses", {
+      method: "PUT",
+      body: JSON.stringify({ guesses }),
+    }),
+
   adminLogin: (password: string) =>
     request<{ ok: true }>("/api/admin/login", {
       method: "POST",
@@ -193,7 +214,41 @@ export const api = {
       countdownAt: string | null;
       revealAt: string | null;
       participants: PublicParticipant[];
+      pitaco: AdminPitacoOverview;
     }>("/api/admin/overview"),
+
+  adminGrantPitaco: (id: string) =>
+    request<{ ok: true; username: string }>(`/api/admin/pitaco/participants/${id}/grant`, {
+      method: "POST",
+    }),
+
+  adminRevokePitaco: (id: string) =>
+    request<{ ok: true }>(`/api/admin/pitaco/participants/${id}/grant`, {
+      method: "DELETE",
+    }),
+
+  adminSetPitacoLock: (locked: boolean) =>
+    request<{ ok: true; lockedAt: string | null }>("/api/admin/pitaco/lock", {
+      method: "POST",
+      body: JSON.stringify({ locked }),
+    }),
+
+  adminSetPitacoReveal: (revealed: boolean, confirm?: string) =>
+    request<{ ok: true; lockedAt: string | null; revealedAt: string | null }>(
+      "/api/admin/pitaco/reveal",
+      {
+        method: "POST",
+        body: JSON.stringify({ revealed, confirm }),
+      },
+    ),
+
+  adminRegisterLivePixWebhook: () =>
+    request<{ ok: true; id: string; created: boolean; url: string }>(
+      "/api/admin/pitaco/register-webhook",
+      {
+        method: "POST",
+      },
+    ),
 
   adminSetTimers: (body: { countdownAt?: string | null; revealAt?: string | null }) =>
     request<{ ok: true; countdownAt: string | null; revealAt: string | null }>(

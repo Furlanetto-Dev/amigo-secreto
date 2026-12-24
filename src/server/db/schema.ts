@@ -17,6 +17,8 @@ import type {
   EventPhase,
   GiftSentStatus,
   KeyMode,
+  PitacoGuessMap,
+  PitacoPaymentSource,
 } from "@/shared/types";
 
 export const eventState = pgTable("event_state", {
@@ -25,6 +27,8 @@ export const eventState = pgTable("event_state", {
   drawnAt: timestamp("drawn_at", { withTimezone: true }),
   countdownAt: timestamp("countdown_at", { withTimezone: true }),
   revealAt: timestamp("reveal_at", { withTimezone: true }),
+  pitacoLockedAt: timestamp("pitaco_locked_at", { withTimezone: true }),
+  pitacoRevealedAt: timestamp("pitaco_revealed_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -107,4 +111,38 @@ export const passwordResetTokens = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("password_reset_tokens_user_idx").on(table.userId)],
+);
+
+export const pitacoEntries = pgTable("pitaco_entries", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  paidAt: timestamp("paid_at", { withTimezone: true }).notNull().defaultNow(),
+  paymentSource: text("payment_source").$type<PitacoPaymentSource>().notNull().default("livepix"),
+  paymentAmountCents: integer("payment_amount_cents").notNull().default(2500),
+  livepixPaymentId: text("livepix_payment_id"),
+  livepixReference: text("livepix_reference"),
+  guesses: jsonb("guesses").$type<PitacoGuessMap | null>(),
+  guessesSavedAt: timestamp("guesses_saved_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const pitacoPayments = pgTable(
+  "pitaco_payments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    reference: text("reference").notNull().unique(),
+    checkoutUrl: text("checkout_url").notNull(),
+    amountCents: integer("amount_cents").notNull().default(2500),
+    status: text("status").$type<"pending" | "paid">().notNull().default("pending"),
+    livepixPaymentId: text("livepix_payment_id").unique(),
+    livepixProof: text("livepix_proof"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("pitaco_payments_user_idx").on(table.userId)],
 );

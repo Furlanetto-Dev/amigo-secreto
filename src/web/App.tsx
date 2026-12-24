@@ -13,6 +13,7 @@ import { AuthScreen } from "@/web/components/AuthScreen";
 import { GateScreen } from "@/web/components/GateScreen";
 import { HomeOverview } from "@/web/components/HomeOverview";
 import { LiveDrawOverlay } from "@/web/components/LiveDrawOverlay";
+import { PitacoTab } from "@/web/components/PitacoTab";
 import { ResetPasswordScreen } from "@/web/components/ResetPasswordScreen";
 import { RulesTab } from "@/web/components/RulesTab";
 import { ShippingForm } from "@/web/components/ShippingForm";
@@ -32,7 +33,7 @@ import {
 } from "@/web/lib/api";
 import { clearUserChatDrafts } from "@/web/lib/chatDrafts";
 
-type DashboardTab = "home" | "target" | "shipping" | "chat" | "rules";
+type DashboardTab = "home" | "target" | "shipping" | "chat" | "pitaco" | "rules";
 
 export function App() {
   const [route, setRoute] = useState<string>(() => window.location.pathname);
@@ -44,7 +45,20 @@ export function App() {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [buildMeta, setBuildMeta] = useState<BuildMeta>({ commit: null, builtAt: null });
   const [auditOpen, setAuditOpen] = useState(false);
-  const [tab, setTab] = useState<DashboardTab>("home");
+  const [tab, setTab] = useState<DashboardTab>(() => {
+    const param = new URLSearchParams(window.location.search).get("tab");
+    if (
+      param === "home" ||
+      param === "target" ||
+      param === "shipping" ||
+      param === "chat" ||
+      param === "pitaco" ||
+      param === "rules"
+    ) {
+      return param;
+    }
+    return "home";
+  });
   const [refreshing, setRefreshing] = useState(false);
 
   // Estado da animacao ao vivo quando o sorteio roda com o participante conectado
@@ -294,11 +308,12 @@ export function App() {
       badge: me.user.hasSubmittedProfile && !me.user.needsProfileReencrypt ? "OK" : "!",
     },
     { value: "chat", label: "Chat anônimo" },
+    { value: "pitaco", label: "Pitaco" },
     { value: "rules", label: "Regras" },
   ];
 
   const activeTab: DashboardTab =
-    me.phase === "open" && (tab === "target" || tab === "chat") ? "home" : tab;
+    me.phase === "open" && (tab === "target" || tab === "chat" || tab === "pitaco") ? "home" : tab;
 
   return (
     <div className="min-h-dvh pb-16">
@@ -433,6 +448,8 @@ export function App() {
         {activeTab === "chat" && me.phase === "drawn" && me.target ? (
           <AnonymousChat userId={me.user.id} targetUsername={me.target.username} />
         ) : null}
+
+        {activeTab === "pitaco" && me.phase === "drawn" ? <PitacoTab me={me} /> : null}
 
         {activeTab === "rules" ? <RulesTab revealAt={me.revealAt} /> : null}
       </main>

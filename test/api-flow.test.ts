@@ -5,7 +5,17 @@ import { sha256Hex } from "@/server/auth";
 import type { AppConfig } from "@/server/config";
 import { createDbClient } from "@/server/db/client";
 import { runMigrations } from "@/server/db/migrate";
-import { chatMessages, draws, eventState, passwordResetTokens, sessions, users } from "@/server/db/schema";
+import {
+  chatMessages,
+  draws,
+  eventState,
+  passwordResetTokens,
+  pitacoEntries,
+  pitacoPayments,
+  sessions,
+  users,
+} from "@/server/db/schema";
+import type { LivePixClient } from "@/server/livepix";
 import {
   decryptEnvelope,
   deriveClientSecrets,
@@ -15,7 +25,12 @@ import {
   unwrapPrivateKeyPem,
   wrapPrivateKeyPem,
 } from "@/shared/crypto";
-import type { ChatMessageDto, MeResponse, ShippingProfilePayload } from "@/shared/types";
+import type {
+  ChatMessageDto,
+  MeResponse,
+  PitacoStateResponse,
+  ShippingProfilePayload,
+} from "@/shared/types";
 
 const TEST_DB_URL = process.env.TEST_DATABASE_URL;
 
@@ -69,6 +84,8 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
   let client: ReturnType<typeof createDbClient>;
   let app: ReturnType<typeof createApp>;
 
+  const paidRefs = new Map<string, { id: string; reference: string; amount: number }>();
+
   beforeAll(async () => {
     await runMigrations(TEST_DB_URL!);
     client = createDbClient(TEST_DB_URL!);
@@ -79,6 +96,31 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
       sitePasswordHash: sha256Hex(SITE_PASS),
       adminPasswordHash: sha256Hex(ADMIN_PASS),
       cookieSecure: false,
+      livepixClientId: "lp-client-1",
+      livepixWebhookSecret: "lp-wh-secret",
+      pitacoEntryFeeCents: 2500,
+    };
+    const mockLivePix: LivePixClient = {
+      async createPayment({ amountCents }) {
+        const ref = `ref-${crypto.randomUUID().slice(0, 8)}`;
+        paidRefs.set(ref, { id: `pay-${ref}`, reference: ref, amount: amountCents });
+        return { reference: ref, redirectUrl: `https://checkout.livepix.gg/${ref}` };
+      },
+      async getPayment(paymentId) {
+        for (const item of paidRefs.values()) {
+          if (item.id === paymentId) {
+            return { ...item, proof: "E2EPROOF", currency: "BRL" };
+          }
+        }
+        return null;
+      },
+      async findPaymentByReference(reference) {
+        const item = paidRefs.get(reference);
+        return item ? { ...item, proof: "E2EPROOF", currency: "BRL" } : null;
+      },
+      async ensureWebhook(url) {
+        return { id: "wh-e2e-1", url, created: true };
+      },
     };
     app = createApp({
       db: client.db,
@@ -89,9 +131,12 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
         riskLevel: "medium",
         warnings: ["Gírias removidas."],
       }),
+      livepixClient: mockLivePix,
     });
 
     await client.db.delete(chatMessages);
+    await client.db.delete(pitacoPayments);
+    await client.db.delete(pitacoEntries);
     await client.db.delete(draws);
     await client.db.delete(passwordResetTokens);
     await client.db.delete(sessions);
@@ -452,6 +497,82 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
       newKeys.privateKeyPem,
     );
     expect(decryptedWithNewKey.rua).toBe(`Rua de ${targetName}`);
+
+    // 7d. Pitaco full E2E: LivePix checkout -> webhook verification -> save guesses -> admin lock -> reveal ranking
+    const mariaPitacoBefore = await reqJson(app, freshMariaJar, "GET", "/api/pitaco");
+    expect(mariaPitacoBefore.status).toBe(200);
+    expect((mariaPitacoBefore.data as PitacoStateResponse).me.hasPaid).toBe(false);
+
+    const checkoutRes = await reqJson(app, freshMariaJar, "POST", "/api/pitaco/checkout");
+    expect(checkoutRes.status).toBe(201);
+    const payRef = checkoutRes.data.reference as string;
+
+    // Webhook with invalid secret is rejected
+    const badWh = await reqJson(app, new Map(), "POST", "/api/webhooks/livepix?secret=wrong", {
+      userId: "lp-owner",
+      clientId: "lp-client-1",
+      event: "new",
+      resource: { id: `pay-${payRef}`, reference: payRef, type: "payment" },
+    });
+    expect(badWh.status).toBe(401);
+
+    // Valid webhook unlocks Maria in Pitaco
+    const okWh = await reqJson(app, new Map(), "POST", "/api/webhooks/livepix?secret=lp-wh-secret", {
+      userId: "lp-owner",
+      clientId: "lp-client-1",
+      event: "new",
+      resource: { id: `pay-${payRef}`, reference: payRef, type: "payment" },
+    });
+    expect(okWh.status).toBe(200);
+
+    // Admin grants manual access to Joao
+    const joaoMe = meMap.get("Joao")!;
+    const manualGrant = await reqJson(
+      app,
+      adminJar,
+      "POST",
+      `/api/admin/pitaco/participants/${joaoMe.user.id}/grant`,
+    );
+    expect(manualGrant.status).toBe(200);
+
+    // Maria submits exact guesses for the remaining 2 pairs (derangement of 3 users -> unique remaining pairs!)
+    const pedroMe = meMap.get("Pedro")!;
+    const all3 = [
+      { id: mariaMe.user.id, targetId: mariaMe.target!.id },
+      { id: joaoMe.user.id, targetId: joaoMe.target!.id },
+      { id: pedroMe.user.id, targetId: pedroMe.target!.id },
+    ];
+    const mariaGuesses: Record<string, string> = {};
+    for (const item of all3) {
+      if (item.id !== mariaMe.user.id) mariaGuesses[item.id] = item.targetId;
+    }
+
+    const saveGuessesRes = await reqJson(app, freshMariaJar, "PUT", "/api/pitaco/guesses", {
+      guesses: mariaGuesses,
+    });
+    expect(saveGuessesRes.status).toBe(200);
+
+    // Admin locks & reveals Pitaco
+    const revealPitacoRes = await reqJson(app, adminJar, "POST", "/api/admin/pitaco/reveal", {
+      revealed: true,
+      confirm: "REVELAR",
+    });
+    expect(revealPitacoRes.status).toBe(200);
+
+    // Edits are now blocked
+    const blockedEdit = await reqJson(app, freshMariaJar, "PUT", "/api/pitaco/guesses", {
+      guesses: mariaGuesses,
+    });
+    expect(blockedEdit.status).toBe(409);
+
+    // Ranking shows Maria as winner with 2/2 hits and R$ 50 pot (2 paid)
+    const revealedState = await reqJson(app, freshMariaJar, "GET", "/api/pitaco");
+    expect(revealedState.status).toBe(200);
+    const pData = revealedState.data as PitacoStateResponse;
+    expect(pData.potCents).toBe(5000);
+    expect(pData.reveal?.ranking[0]?.username).toBe("Maria");
+    expect(pData.reveal?.ranking[0]?.correctCount).toBe(2);
+    expect(pData.reveal?.ranking[0]?.isWinner).toBe(true);
 
     // 8. Admin reset reopens event while keeping participants
     const resetRes = await reqJson(app, adminJar, "POST", "/api/admin/reset", {

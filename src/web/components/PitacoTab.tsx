@@ -1,0 +1,1023 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Dices,
+  ExternalLink,
+  FileSearch,
+  Filter,
+  Lock,
+  QrCode,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Trophy,
+  Unlink,
+  Users,
+  X,
+} from "lucide-react";
+import { personColor } from "@/shared/colors";
+import type { MeResponse, PitacoGuessMap, PitacoStateResponse } from "@/shared/types";
+import { api, ApiError } from "@/web/lib/api";
+import { Avatar, Badge, Button, cardClass, cn } from "@/web/components/ui";
+
+const ROW_H = 58;
+const ROW_GAP = 10;
+
+function formatBrl(cents: number): string {
+  const reais = cents / 100;
+  return reais % 1 === 0
+    ? `R$ ${reais.toLocaleString("pt-BR")}`
+    : reais.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+function randomFillGuesses(
+  prev: Record<string, string | null>,
+  participantIds: string[],
+  ownId: string,
+  ownTargetId: string,
+): Record<string, string | null> {
+  const next: Record<string, string | null> = { ...prev, [ownId]: ownTargetId };
+  const assignedReceivers = new Set<string>();
+  const unassignedGivers: string[] = [];
+
+  for (const id of participantIds) {
+    const r = next[id];
+    if (r) assignedReceivers.add(r);
+    else unassignedGivers.push(id);
+  }
+  const availableReceivers = participantIds.filter((id) => !assignedReceivers.has(id));
+
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const pool = [...availableReceivers];
+    for (let i = pool.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j]!, pool[i]!];
+    }
+    if (unassignedGivers.every((g, idx) => pool[idx] !== g)) {
+      unassignedGivers.forEach((g, idx) => {
+        next[g] = pool[idx] ?? null;
+      });
+      return next;
+    }
+  }
+
+  // Fallback: refaz todos os editáveis mantendo apenas o próprio par
+  const editableGivers = participantIds.filter((id) => id !== ownId);
+  const editableReceivers = participantIds.filter((id) => id !== ownTargetId);
+  for (let attempt = 0; attempt < 160; attempt += 1) {
+    const pool = [...editableReceivers];
+    for (let i = pool.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j]!, pool[i]!];
+    }
+    if (editableGivers.every((g, idx) => pool[idx] !== g)) {
+      const fresh: Record<string, string | null> = { [ownId]: ownTargetId };
+      editableGivers.forEach((g, idx) => {
+        fresh[g] = pool[idx] ?? null;
+      });
+      return fresh;
+    }
+  }
+
+  return next;
+}
+
+export function PitacoTab({ me }: { me: MeResponse }) {
+  const [state, setState] = useState<PitacoStateResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [guesses, setGuesses] = useState<Record<string, string | null>>({});
+  const [dirty, setDirty] = useState(false);
+  const [selectedGiverId, setSelectedGiverId] = useState<string | null>(null);
+  const [hoveredTargetId, setHoveredTargetId] = useState<string | null>(null);
+  const [hoveredGiverId, setHoveredGiverId] = useState<string | null>(null);
+  const [onlyUnlinked, setOnlyUnlinked] = useState(false);
+
+  const [saving, setSaving] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [syncingPayment, setSyncingPayment] = useState(false);
+  const [inspectRankingUserId, setInspectRankingUserId] = useState<string | null>(null);
+
+  const players = me.participants;
+  const meId = me.user.id;
+  const myTargetId = me.target?.id ?? null;
+
+  const hydrateBoard = useCallback(
+    (saved: PitacoGuessMap | null) => {
+      const next: Record<string, string | null> = {};
+      for (const p of players) {
+        if (p.id === meId) {
+          next[p.id] = myTargetId;
+        } else {
+          next[p.id] = saved?.[p.id] ?? null;
+        }
+      }
+      setGuesses(next);
+      setDirty(false);
+      const firstEmpty = players.find((p) => p.id !== meId && !next[p.id])?.id ?? null;
+      setSelectedGiverId(firstEmpty);
+    },
+    [meId, myTargetId, players],
+  );
+
+  const loadPitaco = useCallback(
+    async (keepLocalEdits = false) => {
+      try {
+        const data = await api.getPitaco();
+        setState(data);
+        setError(null);
+        if (!keepLocalEdits) {
+          hydrateBoard(data.me.guesses);
+        }
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Erro ao carregar o Pitaco.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [hydrateBoard],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    async function init() {
+      // Se voltou do checkout LivePix (?pitaco=paid), já tenta reconciliar automaticamente
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("pitaco") === "paid") {
+        setSyncingPayment(true);
+        try {
+          const syncRes = await api.syncPitacoPayment();
+          if (!cancelled && syncRes.paid) {
+            setNotice("Pagamento confirmado via LivePix! Seu acesso ao Pitaco foi liberado.");
+          }
+        } catch {
+          // ignora e carrega estado atual
+        } finally {
+          if (!cancelled) setSyncingPayment(false);
+        }
+        const url = new URL(window.location.href);
+        url.searchParams.delete("pitaco");
+        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      }
+      if (!cancelled) {
+        await loadPitaco(false);
+      }
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadPitaco]);
+
+  const playerMap = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
+  const assignedReceivers = useMemo(
+    () => new Set(Object.values(guesses).filter(Boolean) as string[]),
+    [guesses],
+  );
+  const paidUserSet = useMemo(
+    () => new Set(state?.paidUserIds ?? []),
+    [state?.paidUserIds],
+  );
+
+  const totalEditable = Math.max(0, players.length - 1);
+  const filledEditable = players.filter((p) => p.id !== meId && Boolean(guesses[p.id])).length;
+  const isComplete = totalEditable > 0 && filledEditable === totalEditable;
+  const isLocked = Boolean(state?.lockedAt || state?.revealedAt);
+
+  const visibleGivers = useMemo(
+    () => (onlyUnlinked && !isLocked ? players.filter((p) => !guesses[p.id]) : players),
+    [guesses, isLocked, onlyUnlinked, players],
+  );
+  const visibleTargets = useMemo(
+    () =>
+      onlyUnlinked && !isLocked
+        ? players.filter((p) => !assignedReceivers.has(p.id))
+        : players,
+    [assignedReceivers, isLocked, onlyUnlinked, players],
+  );
+
+  const maxRows = Math.max(visibleGivers.length, visibleTargets.length, 1);
+  const boardHeight = maxRows * ROW_H + (maxRows - 1) * ROW_GAP;
+  const giverIdxMap = useMemo(
+    () => new Map(visibleGivers.map((p, i) => [p.id, i])),
+    [visibleGivers],
+  );
+  const targetIdxMap = useMemo(
+    () => new Map(visibleTargets.map((p, i) => [p.id, i])),
+    [visibleTargets],
+  );
+
+  function rowCenterY(idx: number) {
+    return idx * (ROW_H + ROW_GAP) + ROW_H / 2;
+  }
+
+  function assignPair(giverId: string, receiverId: string | null) {
+    if (isLocked || giverId === meId || !myTargetId) return;
+    if (receiverId === giverId || receiverId === myTargetId) return;
+
+    setGuesses((prev) => {
+      const next = { ...prev };
+      if (receiverId) {
+        for (const [g, r] of Object.entries(next)) {
+          if (g !== meId && r === receiverId) {
+            next[g] = null;
+          }
+        }
+      }
+      next[giverId] = receiverId;
+      return next;
+    });
+    setDirty(true);
+    setNotice(null);
+    setError(null);
+  }
+
+  function handleTargetClick(targetId: string) {
+    if (isLocked || !selectedGiverId || selectedGiverId === meId) return;
+    if (targetId === selectedGiverId || targetId === myTargetId) return;
+
+    assignPair(selectedGiverId, targetId);
+    const nextUnlinked = players.find(
+      (p) => p.id !== meId && p.id !== selectedGiverId && !guesses[p.id],
+    );
+    setSelectedGiverId(nextUnlinked?.id ?? null);
+  }
+
+  function handleRandomFill() {
+    if (isLocked || !myTargetId) return;
+    setGuesses((prev) =>
+      randomFillGuesses(
+        prev,
+        players.map((p) => p.id),
+        meId,
+        myTargetId,
+      ),
+    );
+    setDirty(true);
+    setSelectedGiverId(null);
+    setNotice(null);
+    setError(null);
+  }
+
+  function handleClear() {
+    if (isLocked || !myTargetId) return;
+    const cleared: Record<string, string | null> = {};
+    for (const p of players) {
+      cleared[p.id] = p.id === meId ? myTargetId : null;
+    }
+    setGuesses(cleared);
+    setDirty(true);
+    setOnlyUnlinked(false);
+    setSelectedGiverId(players.find((p) => p.id !== meId)?.id ?? null);
+    setNotice(null);
+    setError(null);
+  }
+
+  async function handleSave() {
+    if (!isComplete || isLocked) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const payload: PitacoGuessMap = {};
+      for (const p of players) {
+        if (p.id === meId) continue;
+        const r = guesses[p.id];
+        if (r) payload[p.id] = r;
+      }
+      const res = await api.savePitacoGuesses(payload);
+      setDirty(false);
+      setNotice(
+        `Caso arquivado sigilosamente às ${new Date(res.guessesSavedAt).toLocaleTimeString("pt-BR", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })}. Você pode editar até o organizador travar o bolão.`,
+      );
+      await loadPitaco(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao salvar seu Pitaco.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleStartCheckout() {
+    setPaying(true);
+    setError(null);
+    try {
+      const res = await api.createPitacoCheckout();
+      window.location.href = res.checkoutUrl;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao abrir checkout do LivePix.");
+      setPaying(false);
+    }
+  }
+
+  async function handleCheckPayment() {
+    setSyncingPayment(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.syncPitacoPayment();
+      if (res.paid) {
+        setNotice("Pagamento confirmado! Seu Quadro de Fios foi liberado.");
+        await loadPitaco(false);
+      } else {
+        setNotice(
+          "Pagamento ainda não constou no LivePix. Se acabou de pagar, aguarde alguns segundos e clique novamente.",
+        );
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao verificar pagamento.");
+    } finally {
+      setSyncingPayment(false);
+    }
+  }
+
+  if (!myTargetId) {
+    return (
+      <div className={`${cardClass} p-6 text-center text-[14px] text-soft`}>
+        O Pitaco abre assim que o sorteio estiver ativo para sua conta.
+      </div>
+    );
+  }
+
+  if (loading || !state) {
+    return (
+      <div className={`${cardClass} p-8 text-center text-[14px] text-soft`}>
+        Carregando dossiê do Pitaco...
+      </div>
+    );
+  }
+
+  // --- FASE REVELADA: Placar oficial + Gabarito ---
+  if (state.revealedAt && state.reveal) {
+    const winner = state.reveal.ranking.find((r) => r.isWinner) ?? null;
+    const inspectedRow =
+      state.reveal.ranking.find((r) => r.userId === inspectRankingUserId) ??
+      state.reveal.ranking.find((r) => r.userId === meId) ??
+      winner;
+
+    return (
+      <div className="space-y-4 animate-fade-in">
+        {winner ? (
+          <div
+            className={`${cardClass} relative overflow-hidden border-secreto/40 bg-secreto/[0.06] p-6`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full border border-secreto/40 bg-secreto/15 text-secreto">
+                  <Trophy className="h-6 w-6" />
+                </div>
+                <div>
+                  <span className="type-label text-secreto">Vencedor do Pitaco</span>
+                  <h1 className="type-heading mt-1 text-ink">
+                    {winner.username}{" "}
+                    <span className="type-accent font-normal text-[31px] text-secreto">
+                      levou {formatBrl(state.potCents)}
+                    </span>
+                  </h1>
+                  <p className="mt-1 text-[13px] text-soft">
+                    {winner.correctCount} de {winner.totalPossible} pares acertados
+                    {winner.guessesSavedAt
+                      ? ` · salvo em ${new Date(winner.guessesSavedAt).toLocaleString("pt-BR")}`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+              <Badge tone="ok">
+                {state.paidUserIds.length} no bolão · Pote {formatBrl(state.potCents)}
+              </Badge>
+            </div>
+          </div>
+        ) : (
+          <div className={`${cardClass} p-6 text-center text-soft`}>
+            Pitaco revelado · nenhum palpite completo foi registrado antes do fechamento.
+          </div>
+        )}
+
+        <div className="grid gap-4 lg:grid-cols-[1fr_1.15fr] lg:items-start">
+          {/* Ranking */}
+          <div className={`${cardClass} overflow-hidden`}>
+            <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+              <span className="type-label text-soft">Classificação final</span>
+              <span className="font-mono text-[11px] text-faint">
+                Desempate: quem salvou primeiro
+              </span>
+            </div>
+            <ul className="divide-y divide-line">
+              {state.reveal.ranking.map((row) => {
+                const selected = inspectedRow?.userId === row.userId;
+                return (
+                  <li key={row.userId}>
+                    <button
+                      type="button"
+                      onClick={() => setInspectRankingUserId(row.userId)}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors",
+                        selected ? "bg-surface-hi" : "hover:bg-surface/60",
+                      )}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={cn(
+                            "w-6 font-mono text-[12px] font-semibold",
+                            row.isWinner ? "text-secreto" : "text-faint",
+                          )}
+                        >
+                          #{row.rank}
+                        </span>
+                        <Avatar name={row.username} seed={row.userId} size="sm" />
+                        <div className="min-w-0">
+                          <p className="truncate text-[14px] font-semibold text-ink">
+                            {row.username}
+                            {row.userId === meId ? (
+                              <span className="ml-1.5 font-mono text-[10px] text-soft">
+                                (você)
+                              </span>
+                            ) : null}
+                          </p>
+                          <p className="font-mono text-[10px] text-faint">
+                            {row.guessesSavedAt
+                              ? `Salvo ${new Date(row.guessesSavedAt).toLocaleString("pt-BR")}`
+                              : "Não enviou palpite"}
+                          </p>
+                        </div>
+                      </div>
+                      <Badge tone={row.isWinner ? "ok" : "neutral"}>
+                        {row.correctCount}/{row.totalPossible}
+                      </Badge>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Gabarito oficial + comparação */}
+          <div className={`${cardClass} overflow-hidden`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+              <span className="type-label text-soft">Gabarito oficial do sorteio</span>
+              {inspectedRow ? (
+                <span className="font-mono text-[11px] text-soft">
+                  Comparando com: <strong className="text-ink">{inspectedRow.username}</strong>
+                </span>
+              ) : null}
+            </div>
+            <ul className="divide-y divide-line">
+              {state.reveal.officialPairs.map((pair) => {
+                const guessedId =
+                  inspectedRow && pair.giverId !== inspectedRow.userId
+                    ? inspectedRow.guesses?.[pair.giverId] ?? null
+                    : null;
+                const guessedName = guessedId ? playerMap.get(guessedId)?.username : null;
+                const isOwnRow = inspectedRow?.userId === pair.giverId;
+                const isHit = !isOwnRow && guessedId === pair.receiverId;
+
+                return (
+                  <li
+                    key={pair.giverId}
+                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-[13px]"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Avatar name={pair.giverUsername} seed={pair.giverId} size="sm" />
+                      <strong className="text-ink">{pair.giverUsername}</strong>
+                      <span className="font-mono text-faint">→</span>
+                      <strong className="text-ink">{pair.receiverUsername}</strong>
+                    </div>
+
+                    {inspectedRow ? (
+                      isOwnRow ? (
+                        <span className="font-mono text-[10px] text-faint">próprio par</span>
+                      ) : isHit ? (
+                        <Badge tone="ok">
+                          <Check className="h-3 w-3" />
+                          Acertou
+                        </Badge>
+                      ) : guessedName ? (
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-danger/85">
+                          <X className="h-3 w-3" />
+                          chutou {guessedName}
+                        </span>
+                      ) : (
+                        <span className="font-mono text-[10px] text-faint">—</span>
+                      )
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // --- GATE DE ENTRADA (NÃO PAGO) ---
+  if (!state.me.hasPaid) {
+    const paidPlayers = players.filter((p) => paidUserSet.has(p.id));
+    return (
+      <div className="space-y-4 animate-fade-in">
+        {error ? (
+          <div className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-[13px] text-danger">
+            {error}
+          </div>
+        ) : null}
+        {notice ? (
+          <div className="rounded-lg border border-warn/35 bg-warn/10 px-4 py-3 text-[13px] text-warn">
+            {notice}
+          </div>
+        ) : null}
+
+        <div
+          className={`${cardClass} relative overflow-hidden p-6 sm:p-8`}
+          style={{
+            backgroundImage: "radial-gradient(rgb(255 255 255 / 0.055) 1px, transparent 1px)",
+            backgroundSize: "16px 16px",
+          }}
+        >
+          <div className="mx-auto max-w-xl space-y-5 rounded-xl border border-line-hi bg-panel/95 p-6 backdrop-blur-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Badge tone="warn">
+                <FileSearch className="h-3 w-3" />
+                DOSSIÊ SIGILOSO · BOLÃO DO PITACO
+              </Badge>
+              <Badge tone="ok">Pote atual: {formatBrl(state.potCents)}</Badge>
+            </div>
+
+            <div className="space-y-1.5">
+              <h1 className="type-heading text-ink">
+                Abra o <span className="type-accent font-normal text-[33px]">Quadro</span> de
+                Investigação
+              </h1>
+              <p className="text-[14px] text-soft">
+                Ligue todos os participantes a quem você acha que cada um tirou. Quem acertar mais
+                pares leva <strong className="text-ink">100% do pote</strong>!
+              </p>
+            </div>
+
+            <ul className="space-y-1.5 rounded-lg border border-line bg-surface/60 px-4 py-3 text-[13px] text-soft">
+              <li>
+                • <strong className="text-ink">Entrada:</strong>{" "}
+                {formatBrl(state.entryFeeCents)} via LivePix (cai direto no pote do grupo).
+              </li>
+              <li>
+                • <strong className="text-ink">Sigilo e edição:</strong> palpites secretos; edite
+                quantas vezes quiser até o organizador travar no dia da revelação.
+              </li>
+              <li>
+                • <strong className="text-ink">Pontuação e desempate:</strong> 1 ponto por par
+                certo (seu próprio par já vem travado e não conta ponto). Empate vai para quem
+                salvou a versão vencedora primeiro.
+              </li>
+            </ul>
+
+            <div className="space-y-2.5">
+              {state.livepixConfigured ? (
+                <>
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    className="w-full"
+                    disabled={paying || syncingPayment}
+                    onClick={() => void handleStartCheckout()}
+                  >
+                    <QrCode className="h-4 w-4" />
+                    {paying
+                      ? "Abrindo checkout LivePix..."
+                      : `Pagar ${formatBrl(state.entryFeeCents)} via LivePix`}
+                    <ExternalLink className="h-3.5 w-3.5 opacity-75" />
+                  </Button>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    {state.me.pendingCheckoutUrl ? (
+                      <a
+                        href={state.me.pendingCheckoutUrl}
+                        className="font-mono text-[11px] text-soft underline underline-offset-4 hover:text-ink"
+                      >
+                        Reabrir último link Pix
+                      </a>
+                    ) : (
+                      <span className="font-mono text-[11px] text-faint">
+                        Liberação automática após o Pix
+                      </span>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={syncingPayment}
+                      onClick={() => void handleCheckPayment()}
+                    >
+                      <RefreshCw
+                        className={cn("h-3.5 w-3.5", syncingPayment && "animate-spin")}
+                      />
+                      {syncingPayment ? "Verificando..." : "Já paguei · verificar"}
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <div className="rounded-lg border border-line-hi bg-surface px-4 py-3 text-[13px] text-soft">
+                  Faça o Pix de{" "}
+                  <strong className="text-ink">{formatBrl(state.entryFeeCents)}</strong> no LivePix
+                  do organizador e avise para liberar seu acesso no painel{" "}
+                  <span className="font-mono text-ink">/admin</span>.
+                </div>
+              )}
+            </div>
+
+            {paidPlayers.length > 0 ? (
+              <div className="border-t border-line pt-3.5">
+                <p className="mb-2 inline-flex items-center gap-1.5 font-mono text-[11px] text-faint">
+                  <Users className="h-3 w-3" />
+                  Já entraram no bolão ({paidPlayers.length}/{players.length}):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {paidPlayers.map((p) => (
+                    <span
+                      key={p.id}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[12px] text-soft"
+                    >
+                      <Avatar name={p.username} seed={p.id} size="sm" />
+                      {p.username}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // --- QUADRO DE FIOS (PAGO E ATIVO) ---
+  const activeFocusGiver = hoveredGiverId ?? selectedGiverId;
+
+  return (
+    <div className="space-y-4 animate-fade-in">
+      {error ? (
+        <div className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-[13px] text-danger">
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-ok/35 bg-ok/10 px-4 py-3 text-[13px] text-ok">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            {notice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="font-mono text-[11px] underline underline-offset-4"
+          >
+            OK
+          </button>
+        </div>
+      ) : null}
+
+      {/* Case Header — Quadro de Fios */}
+      <div className={`${cardClass} flex flex-wrap items-center justify-between gap-4 px-5 py-4`}>
+        <div className="space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="type-label text-warn">
+              {isLocked ? "Caso Travado · Aguardando Revelação" : "Caso #2026 · Investigação"}
+            </span>
+            <span className="font-mono text-[11px] text-faint">·</span>
+            <span className="font-mono text-[11px] text-secreto">
+              Pote {formatBrl(state.potCents)}
+            </span>
+            <span className="font-mono text-[11px] text-faint">·</span>
+            <span className="font-mono text-[11px] text-soft">
+              {state.paidUserIds.length} no bolão
+            </span>
+          </div>
+          <h1 className="type-heading-sm text-ink">
+            {isLocked
+              ? "Palpites travados até o organizador revelar o placar"
+              : selectedGiverId
+                ? `Ligue ${playerMap.get(selectedGiverId)?.username ?? ""} a um alvo à direita`
+                : "Clique num suspeito à esquerda para esticar um fio"}
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone={isComplete ? "ok" : "neutral"}>
+            {filledEditable}/{totalEditable} fios ligados
+          </Badge>
+
+          {!isLocked && players.length > 8 ? (
+            <button
+              type="button"
+              onClick={() => setOnlyUnlinked((v) => !v)}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-md border px-3 font-mono text-[11px] transition-colors",
+                onlyUnlinked
+                  ? "border-secreto/50 bg-secreto/12 text-secreto"
+                  : "border-line-hi bg-surface text-soft hover:text-ink",
+              )}
+            >
+              <Filter className="h-3.5 w-3.5" />
+              {onlyUnlinked ? `Só livres (${visibleGivers.length})` : "Só livres"}
+            </button>
+          ) : null}
+
+          {!isLocked ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={handleRandomFill}>
+                <Dices className="h-3.5 w-3.5" />
+                Chutar resto
+              </Button>
+              <Button variant="ghost" size="sm" onClick={handleClear}>
+                <RotateCcw className="h-3.5 w-3.5" />
+                Soltar fios
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!isComplete || saving || (!dirty && Boolean(state.me.guessesSavedAt))}
+                onClick={() => void handleSave()}
+              >
+                <Check className="h-3.5 w-3.5" />
+                {saving
+                  ? "Arquivando..."
+                  : state.me.guessesSavedAt && !dirty
+                    ? "Arquivado"
+                    : "Arquivar caso"}
+              </Button>
+            </>
+          ) : (
+            <Badge tone="warn">
+              <Lock className="h-3 w-3" />
+              Travado
+            </Badge>
+          )}
+        </div>
+      </div>
+
+      {/* Dot-Grid Corkboard with Rounded Cards + SVG Bezier Wires */}
+      <div
+        className={`${cardClass} overflow-x-auto p-5`}
+        style={{
+          backgroundImage: "radial-gradient(rgb(255 255 255 / 0.055) 1px, transparent 1px)",
+          backgroundSize: "16px 16px",
+        }}
+      >
+        <div className="min-w-[600px]">
+          <div className="mb-3 grid grid-cols-[220px_1fr_220px] items-center">
+            <span className="type-label text-soft">Suspeito (Quem tirou)</span>
+            <span className="type-label text-center text-faint">
+              {isLocked
+                ? "Seus palpites arquivados"
+                : "Conexões · palpites secretos · desempate por horário"}
+            </span>
+            <span className="type-label text-right text-soft">Alvo (Quem foi tirado)</span>
+          </div>
+
+          {visibleGivers.length === 0 ? (
+            <div className="py-12 text-center text-[14px] text-soft">
+              Todos os fios já estão ligados! Desative o filtro{" "}
+              <strong className="text-ink">Só livres</strong> para revisar ou clique em{" "}
+              <strong className="text-ink">Arquivar caso</strong>.
+            </div>
+          ) : (
+            <div
+              className="relative grid grid-cols-[220px_1fr_220px]"
+              style={{ height: boardHeight }}
+            >
+              {/* Left Column: Givers */}
+              <div className="flex flex-col" style={{ gap: ROW_GAP }}>
+                {visibleGivers.map((p) => {
+                  const isOwn = p.id === meId;
+                  const linkedTo = guesses[p.id];
+                  const isSelected = !isLocked && selectedGiverId === p.id;
+                  const color = personColor(p.id);
+
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={isOwn || isLocked}
+                      onClick={() => setSelectedGiverId(isSelected ? null : p.id)}
+                      onMouseEnter={() => setHoveredGiverId(p.id)}
+                      onMouseLeave={() => setHoveredGiverId(null)}
+                      style={{
+                        height: ROW_H,
+                        borderColor: isSelected ? color : undefined,
+                      }}
+                      className={cn(
+                        "group relative flex items-center justify-between gap-2 rounded-lg border px-3 text-left transition-all",
+                        isOwn
+                          ? "border-secreto/30 bg-secreto/[0.06] cursor-default"
+                          : isSelected
+                            ? "bg-surface-hi"
+                            : isLocked
+                              ? "border-line bg-panel/90 cursor-default"
+                              : "border-line-hi bg-panel/90 hover:bg-surface",
+                      )}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar name={p.username} seed={p.id} size="sm" />
+                        <div className="min-w-0">
+                          <p className="truncate text-[13px] font-semibold text-ink">
+                            {p.username}
+                            {isOwn ? (
+                              <span className="ml-1 font-mono text-[10px] text-secreto">
+                                · você
+                              </span>
+                            ) : null}
+                          </p>
+                          <p className="truncate font-mono text-[10px] text-faint">
+                            {linkedTo
+                              ? `→ ${playerMap.get(linkedTo)?.username ?? "?"}`
+                              : "sem fio"}
+                          </p>
+                        </div>
+                      </div>
+
+                      {isOwn ? (
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-secreto" />
+                      ) : linkedTo && !isLocked ? (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          title="Desconectar fio"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            assignPair(p.id, null);
+                            setSelectedGiverId(p.id);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.stopPropagation();
+                              assignPair(p.id, null);
+                            }
+                          }}
+                          className="rounded p-1 text-faint hover:bg-surface-hi hover:text-ink"
+                        >
+                          <Unlink className="h-3 w-3" />
+                        </span>
+                      ) : null}
+
+                      {/* Pin dot on right edge */}
+                      <span
+                        className="absolute -right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-canvas"
+                        style={{
+                          backgroundColor: linkedTo || isSelected ? color : "#34343b",
+                        }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Center SVG Bezier Thread Layer */}
+              <svg
+                viewBox={`0 0 260 ${boardHeight}`}
+                preserveAspectRatio="none"
+                style={{ height: boardHeight }}
+                className="pointer-events-none block w-full overflow-visible"
+              >
+                {/* Live dashed hover preview wire */}
+                {!isLocked &&
+                selectedGiverId &&
+                hoveredTargetId &&
+                hoveredTargetId !== selectedGiverId &&
+                hoveredTargetId !== myTargetId &&
+                giverIdxMap.has(selectedGiverId) &&
+                targetIdxMap.has(hoveredTargetId) ? (
+                  (() => {
+                    const y1 = rowCenterY(giverIdxMap.get(selectedGiverId)!);
+                    const y2 = rowCenterY(targetIdxMap.get(hoveredTargetId)!);
+                    return (
+                      <path
+                        d={`M 0 ${y1} C 100 ${y1}, 160 ${y2}, 260 ${y2}`}
+                        fill="none"
+                        stroke={personColor(selectedGiverId)}
+                        strokeWidth="2.2"
+                        strokeDasharray="5 5"
+                        opacity="0.8"
+                      />
+                    );
+                  })()
+                ) : null}
+
+                {/* Connected colored wires */}
+                {visibleGivers.map((p) => {
+                  const targetId = guesses[p.id];
+                  if (!targetId || !targetIdxMap.has(targetId)) return null;
+                  const y1 = rowCenterY(giverIdxMap.get(p.id)!);
+                  const y2 = rowCenterY(targetIdxMap.get(targetId)!);
+                  const isOwn = p.id === meId;
+                  const highlighted =
+                    !activeFocusGiver ||
+                    activeFocusGiver === p.id ||
+                    hoveredTargetId === targetId ||
+                    isOwn;
+
+                  return (
+                    <path
+                      key={`${p.id}-${targetId}`}
+                      d={`M 0 ${y1} C 95 ${y1}, 165 ${y2}, 260 ${y2}`}
+                      fill="none"
+                      stroke={isOwn ? "#46d39a" : personColor(p.id)}
+                      strokeWidth={activeFocusGiver === p.id ? 2.8 : 2}
+                      opacity={highlighted ? 0.92 : players.length > 10 ? 0.16 : 0.28}
+                    />
+                  );
+                })}
+              </svg>
+
+              {/* Right Column: Targets */}
+              <div className="flex flex-col" style={{ gap: ROW_GAP }}>
+                {visibleTargets.map((p) => {
+                  const isLockedTarget = p.id === myTargetId;
+                  const incomingGiverId = Object.entries(guesses).find(
+                    ([, r]) => r === p.id,
+                  )?.[0];
+                  const isInvalid =
+                    isLocked || !selectedGiverId || isLockedTarget || selectedGiverId === p.id;
+                  const isUsed = assignedReceivers.has(p.id);
+                  const pinColor = incomingGiverId
+                    ? incomingGiverId === meId
+                      ? "#46d39a"
+                      : personColor(incomingGiverId)
+                    : "#34343b";
+
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={isInvalid}
+                      onMouseEnter={() => setHoveredTargetId(p.id)}
+                      onMouseLeave={() => setHoveredTargetId(null)}
+                      onClick={() => handleTargetClick(p.id)}
+                      style={{ height: ROW_H }}
+                      className={cn(
+                        "relative flex items-center justify-between gap-2 rounded-lg border px-3 text-left transition-all",
+                        isLockedTarget
+                          ? "border-secreto/30 bg-secreto/[0.06] cursor-default"
+                          : !isLocked && selectedGiverId && selectedGiverId !== p.id
+                            ? isUsed
+                              ? "border-line bg-panel/70 opacity-70 hover:opacity-100 hover:border-ink/50"
+                              : "border-line-hi bg-surface hover:border-ink hover:bg-surface-hi"
+                            : "border-line bg-panel/85 opacity-85",
+                      )}
+                    >
+                      {/* Pin dot on left edge */}
+                      <span
+                        className="absolute -left-1.5 top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-canvas"
+                        style={{ backgroundColor: pinColor }}
+                      />
+
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar name={p.username} seed={p.id} size="sm" />
+                        <div className="min-w-0">
+                          <p className="truncate text-[13px] font-semibold text-ink">
+                            {p.username}
+                          </p>
+                          <p className="truncate font-mono text-[10px] text-faint">
+                            {incomingGiverId
+                              ? `de ${playerMap.get(incomingGiverId)?.username ?? "?"}`
+                              : !isLocked && selectedGiverId && selectedGiverId !== p.id
+                                ? "clicar p/ ligar"
+                                : "livre"}
+                          </p>
+                        </div>
+                      </div>
+
+                      {isLockedTarget ? (
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-secreto" />
+                      ) : incomingGiverId ? (
+                        <Sparkles className="h-3 w-3 shrink-0 text-soft" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Footer status */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[11px] text-faint">
+        <span className="inline-flex items-center gap-1.5">
+          <Clock className="h-3 w-3" />
+          Vencedor único (100% do pote) · empate desempata por quem salvou primeiro
+        </span>
+        <span className={state.me.guessesSavedAt && !dirty ? "text-secreto" : "text-faint"}>
+          {dirty
+            ? "Alterações não salvas"
+            : state.me.guessesSavedAt
+              ? `Arquivado em ${new Date(state.me.guessesSavedAt).toLocaleString("pt-BR")}`
+              : "Preencha todos os fios para arquivar"}
+        </span>
+      </div>
+    </div>
+  );
+}

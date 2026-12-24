@@ -4,15 +4,20 @@ import {
   Check,
   Clock,
   Copy,
+  Eye,
   KeyRound,
   Link2,
+  Lock,
   LogOut,
   RotateCcw,
   Shuffle,
   Trash2,
+  Trophy,
+  Unlock,
+  Webhook,
   X,
 } from "lucide-react";
-import type { EventPhase, PublicParticipant } from "@/shared/types";
+import type { AdminPitacoOverview, EventPhase, PublicParticipant } from "@/shared/types";
 import { CountdownBanner } from "@/web/components/CountdownBanner";
 import { api, ApiError } from "@/web/lib/api";
 import { Avatar, Badge, Button, cardClass, Field, inputClass, Logo } from "@/web/components/ui";
@@ -36,6 +41,10 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
   const [revealAt, setRevealAt] = useState<string | null>(null);
   const [revealInput, setRevealInput] = useState("");
   const [participants, setParticipants] = useState<PublicParticipant[]>([]);
+  const [pitaco, setPitaco] = useState<AdminPitacoOverview | null>(null);
+  const [revealConfirmText, setRevealConfirmText] = useState("");
+  const [showRevealConfirm, setShowRevealConfirm] = useState(false);
+  const [pitacoBusyId, setPitacoBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,6 +68,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
       setRevealAt(data.revealAt);
       setRevealInput(isoToLocalDateTimeInput(data.revealAt));
       setParticipants(data.participants);
+      setPitaco(data.pitaco);
       setAuthed(true);
       setError(null);
     } catch (err) {
@@ -244,6 +254,98 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
   async function handleLogout() {
     await api.adminLogout();
     setAuthed(false);
+  }
+
+  async function handleTogglePitacoGrant(id: string, currentlyPaid: boolean, username: string) {
+    setPitacoBusyId(id);
+    setError(null);
+    setNotice(null);
+    try {
+      if (currentlyPaid) {
+        await api.adminRevokePitaco(id);
+        setNotice(`Acesso do Pitaco removido para ${username}.`);
+      } else {
+        await api.adminGrantPitaco(id);
+        setNotice(`Pitaco liberado manualmente para ${username}.`);
+      }
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao atualizar acesso do Pitaco.");
+    } finally {
+      setPitacoBusyId(null);
+    }
+  }
+
+  async function handleTogglePitacoLock() {
+    if (!pitaco) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const nextLocked = !pitaco.lockedAt;
+      await api.adminSetPitacoLock(nextLocked);
+      setNotice(
+        nextLocked
+          ? "Palpites do Pitaco travados. Ninguém consegue mais editar."
+          : "Edição do Pitaco reaberta.",
+      );
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao alterar trava do Pitaco.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevealPitaco(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.adminSetPitacoReveal(true, revealConfirmText.trim());
+      setRevealConfirmText("");
+      setShowRevealConfirm(false);
+      setNotice("Pitaco revelado! O placar oficial e o gabarito já estão visíveis para o grupo.");
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao revelar o Pitaco.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleHidePitacoReveal() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.adminSetPitacoReveal(false);
+      setNotice("Revelação do Pitaco ocultada novamente (palpites seguem travados).");
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao ocultar revelação.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRegisterLivePixWebhook() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminRegisterLivePixWebhook();
+      setNotice(
+        res.created
+          ? `Webhook LivePix registrado em ${res.url}.`
+          : `Webhook LivePix já estava registrado em ${res.url}.`,
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erro ao registrar webhook LivePix.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (checking) {
@@ -541,6 +643,127 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
           </div>
         ) : null}
 
+        {phase === "drawn" && pitaco ? (
+          <div className={`${cardClass} space-y-4 p-5`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-2 type-label text-secreto">
+                  <Trophy className="h-3.5 w-3.5" />
+                  Bolão do Pitaco · R$ {(pitaco.entryFeeCents / 100).toFixed(0)} entrada
+                </span>
+                <p className="text-[14px] text-ink">
+                  Pote atual:{" "}
+                  <strong className="font-mono text-secreto">
+                    R$ {(pitaco.potCents / 100).toLocaleString("pt-BR")}
+                  </strong>{" "}
+                  <span className="text-soft">
+                    · {pitaco.paidCount}/{participants.length} pagos ·{" "}
+                    {pitaco.submittedGuessesCount} palpites arquivados
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {pitaco.revealedAt ? (
+                  <Badge tone="ok">Placar revelado</Badge>
+                ) : pitaco.lockedAt ? (
+                  <Badge tone="warn">Palpites travados</Badge>
+                ) : (
+                  <Badge>Aberto para palpites</Badge>
+                )}
+                <Badge tone={pitaco.livepixConfigured ? "ok" : "neutral"}>
+                  {pitaco.livepixConfigured ? "LivePix API ativa" : "LivePix manual"}
+                </Badge>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!pitaco.revealedAt ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleTogglePitacoLock()}
+                >
+                  {pitaco.lockedAt ? (
+                    <>
+                      <Unlock className="h-3.5 w-3.5" />
+                      Destravar edições
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-3.5 w-3.5" />
+                      Travar palpites
+                    </>
+                  )}
+                </Button>
+              ) : null}
+
+              {!pitaco.revealedAt ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setShowRevealConfirm((v) => !v)}
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  Revelar Pitaco e placar
+                </Button>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleHidePitacoReveal()}
+                >
+                  Ocultar placar
+                </Button>
+              )}
+
+              {pitaco.livepixConfigured ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleRegisterLivePixWebhook()}
+                >
+                  <Webhook className="h-3.5 w-3.5" />
+                  Registrar webhook LivePix
+                </Button>
+              ) : null}
+            </div>
+
+            {showRevealConfirm && !pitaco.revealedAt ? (
+              <form
+                onSubmit={handleRevealPitaco}
+                className="space-y-3 rounded-lg border border-warn/35 bg-warn/10 p-4"
+              >
+                <p className="text-[13px] text-soft">
+                  Revelar o Pitaco trava todos os palpites e publica o{" "}
+                  <strong className="text-ink">gabarito oficial do sorteio</strong> + o vencedor do
+                  pote na aba Pitaco para todos os participantes. Digite{" "}
+                  <span className="font-mono text-ink">REVELAR</span> para confirmar.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={revealConfirmText}
+                    onChange={(e) => setRevealConfirmText(e.target.value)}
+                    placeholder="REVELAR"
+                    className={`${inputClass} font-mono`}
+                  />
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={busy || revealConfirmText.trim() !== "REVELAR"}
+                  >
+                    Confirmar revelação
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className={`${cardClass} overflow-hidden`}>
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
             <p className="type-label text-soft">
@@ -589,9 +812,43 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                       {generatingForId === p.id ? "Gerando..." : "Link de senha"}
                     </Button>
                     {phase === "drawn" ? (
-                      <Badge tone={p.hasSubmittedProfile ? "ok" : "warn"}>
-                        {p.hasSubmittedProfile ? "Endereço enviado" : "Pendente"}
-                      </Badge>
+                      <>
+                        {(() => {
+                          const paidInfo = pitaco?.paidUsers.find((u) => u.userId === p.id);
+                          const isPaid = Boolean(paidInfo);
+                          return (
+                            <Button
+                              variant={isPaid ? "secondary" : "ghost"}
+                              size="sm"
+                              disabled={
+                                busy ||
+                                pitacoBusyId === p.id ||
+                                Boolean(pitaco?.revealedAt)
+                              }
+                              onClick={() =>
+                                void handleTogglePitacoGrant(p.id, isPaid, p.username)
+                              }
+                              title={
+                                isPaid
+                                  ? `Pago (${paidInfo?.paymentSource}) · clique para revogar`
+                                  : `Liberar acesso manual ao Pitaco para ${p.username}`
+                              }
+                            >
+                              <Trophy
+                                className={`h-3.5 w-3.5 ${isPaid ? "text-secreto" : "text-soft"}`}
+                              />
+                              {isPaid
+                                ? paidInfo?.hasGuesses
+                                  ? "Pitaco OK"
+                                  : "Pago"
+                                : "Liberar Pitaco"}
+                            </Button>
+                          );
+                        })()}
+                        <Badge tone={p.hasSubmittedProfile ? "ok" : "warn"}>
+                          {p.hasSubmittedProfile ? "Endereço enviado" : "Pendente"}
+                        </Badge>
+                      </>
                     ) : (
                       <Button
                         variant="ghost"

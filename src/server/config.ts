@@ -9,6 +9,11 @@ export interface AppConfig {
   cookieSecure: boolean;
   geminiApiKey?: string;
   geminiModel?: string;
+  livepixClientId?: string;
+  livepixClientSecret?: string;
+  livepixWebhookSecret?: string;
+  publicBaseUrl?: string;
+  pitacoEntryFeeCents: number;
 }
 
 function normalizePasswordHash(hashEnv: string | undefined, plainEnv: string | undefined, name: string): string {
@@ -38,6 +43,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       ? env.COOKIE_SECURE === "true"
       : nodeEnv === "production";
 
+  const entryFeeRaw = Number(env.PITACO_ENTRY_FEE_CENTS || 2500);
+  const pitacoEntryFeeCents =
+    Number.isFinite(entryFeeRaw) && entryFeeRaw >= 100 ? Math.round(entryFeeRaw) : 2500;
+
   return {
     port: Number.isFinite(port) && port > 0 ? port : 8812,
     nodeEnv,
@@ -55,5 +64,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     cookieSecure,
     geminiApiKey: env.GEMINI_API_KEY?.trim() || undefined,
     geminiModel: env.GEMINI_MODEL?.trim() || undefined,
+    livepixClientId: env.LIVEPIX_CLIENT_ID?.trim() || undefined,
+    livepixClientSecret: env.LIVEPIX_CLIENT_SECRET?.trim() || undefined,
+    livepixWebhookSecret: env.LIVEPIX_WEBHOOK_SECRET?.trim() || undefined,
+    publicBaseUrl: env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") || undefined,
+    pitacoEntryFeeCents,
   };
 }

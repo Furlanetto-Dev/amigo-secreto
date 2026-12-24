@@ -36,7 +36,8 @@ export function AnonymousChat({
 }) {
   const [channel, setChannel] = useState<ChatChannel>(() => loadLastChatChannel(userId));
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
-  const [anonymizerEnabled, setAnonymizerEnabled] = useState(false);
+  // Guarda se a IA está ativa no canal "target" (null enquanto ainda não carregou uma vez; nunca sobrescrito pelo canal "santa")
+  const [targetAnonymizerEnabled, setTargetAnonymizerEnabled] = useState<boolean | null>(null);
   const [draft, setDraft] = useState(() => loadChatDraft(userId, loadLastChatChannel(userId)));
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
@@ -48,6 +49,7 @@ export function AnonymousChat({
   const [analyzeFailedDraft, setAnalyzeFailedDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const loadSeqRef = useRef(0);
 
   const updateDraft = useCallback(
     (nextValue: string) => {
@@ -74,18 +76,23 @@ export function AnonymousChat({
   );
 
   const loadMessages = useCallback(async (ch: ChatChannel, silent = false) => {
+    const seq = ++loadSeqRef.current;
     if (!silent) setLoading(true);
     try {
       const res = await api.getChat(ch);
+      if (seq !== loadSeqRef.current) return;
       setMessages(res.messages);
-      setAnonymizerEnabled(Boolean(res.anonymizerEnabled));
+      if (ch === "target") {
+        setTargetAnonymizerEnabled(Boolean(res.anonymizerEnabled));
+      }
       setError(null);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       if (!silent) {
         setError(err instanceof ApiError ? err.message : "Erro ao carregar chat.");
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && seq === loadSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -130,7 +137,7 @@ export function AnonymousChat({
     const text = draft.trim();
     if (!text || sending || analyzing) return;
 
-    if (channel === "target" && anonymizerEnabled) {
+    if (channel === "target" && targetAnonymizerEnabled === true) {
       setAnalyzing(true);
       setError(null);
       setConfirmOriginal(false);
@@ -161,12 +168,24 @@ export function AnonymousChat({
   }
 
   const counterpartyLabel = channel === "target" ? targetUsername : "Quem te tirou";
-  const aiActiveHere = channel === "target" && anonymizerEnabled;
+  const aiActiveHere = channel === "target" && targetAnonymizerEnabled === true;
 
   return (
     <div className="space-y-4 animate-fade-in">
       {channel === "target" ? (
-        aiActiveHere ? (
+        targetAnonymizerEnabled === false ? (
+          <div
+            role="note"
+            className="flex items-start gap-3 rounded-xl border border-warn/35 bg-warn/10 px-4 py-3 text-[13px] text-warn"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>
+              <strong className="font-semibold text-ink">Cuidado com o jeito de escrever:</strong>{" "}
+              evite gírias, bordões, emojis ou vícios de digitação que entreguem quem você é. A
+              outra pessoa pode reconhecer você pelo estilo das mensagens.
+            </p>
+          </div>
+        ) : (
           <div
             role="note"
             className="flex items-start gap-3 rounded-xl border border-ok/30 bg-ok/10 px-4 py-3 text-[13px] text-soft"
@@ -177,18 +196,6 @@ export function AnonymousChat({
               de enviar para <strong className="text-ink">{targetUsername}</strong>, a IA mostra um
               antes e depois neutralizando gírias, emojis, vícios de escrita e pistas pessoais para
               você revisar e confirmar.
-            </p>
-          </div>
-        ) : (
-          <div
-            role="note"
-            className="flex items-start gap-3 rounded-xl border border-warn/35 bg-warn/10 px-4 py-3 text-[13px] text-warn"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>
-              <strong className="font-semibold text-ink">Cuidado com o jeito de escrever:</strong>{" "}
-              evite gírias, bordões, emojis ou vícios de digitação que entreguem quem você é. A
-              outra pessoa pode reconhecer você pelo estilo das mensagens.
             </p>
           </div>
         )

@@ -104,3 +104,62 @@ export interface BuildMeta {
   commit: string | null;
   builtAt: string | null;
 }
+
+export type PitacoPaymentSource = "livepix" | "manual";
+export type PitacoGuessMap = Record<string, string>;
+
+export interface PitacoRankingRow {
+  rank: number;
+  userId: string;
+  username: string;
+  correctCount: number;
+  totalPossible: number;
+  guessesSavedAt: string | null;
+  isWinner: boolean;
+  guesses: PitacoGuessMap | null;
+}
+
+export interface PitacoOfficialPair {
+  giverId: string;
+  giverUsername: string;
+  receiverId: string;
+  receiverUsername: string;
+}
+
+export interface PitacoStateResponse {
+  entryFeeCents: number;
+  livepixConfigured: boolean;
+  potCents: number;
+  paidUserIds: string[];
+  submittedGuessesCount: number;
+  lockedAt: string | null;
+  revealedAt: string | null;
+  me: {
+    hasPaid: boolean;
+    paymentSource: PitacoPaymentSource | null;
+    paidAt: string | null;
+    pendingCheckoutUrl: string | null;
+    guesses: PitacoGuessMap | null;
+    guessesSavedAt: string | null;
+  };
+  reveal: {
+    officialPairs: PitacoOfficialPair[];
+    ranking: PitacoRankingRow[];
+  } | null;
+}
+
+export interface AdminPitacoOverview {
+  entryFeeCents: number;
+  livepixConfigured: boolean;
+  potCents: number;
+  paidCount: number;
+  submittedGuessesCount: number;
+  lockedAt: string | null;
+  revealedAt: string | null;
+  paidUsers: Array<{
+    userId: string;
+    paymentSource: PitacoPaymentSource;
+    paidAt: string;
+    hasGuesses: boolean;
+  }>;
+}
