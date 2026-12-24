@@ -12,6 +12,7 @@ export interface AppConfig {
   livepixClientId?: string;
   livepixClientSecret?: string;
   livepixWebhookSecret?: string;
+  livepixPageUrl?: string;
   publicBaseUrl?: string;
   pitacoEntryFeeCents: number;
 }
@@ -67,6 +68,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     livepixClientId: env.LIVEPIX_CLIENT_ID?.trim() || undefined,
     livepixClientSecret: env.LIVEPIX_CLIENT_SECRET?.trim() || undefined,
     livepixWebhookSecret: env.LIVEPIX_WEBHOOK_SECRET?.trim() || undefined,
+    livepixPageUrl: env.LIVEPIX_PAGE_URL?.trim().replace(/\/+$/, "") || undefined,
     publicBaseUrl: env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") || undefined,
     pitacoEntryFeeCents,
   };

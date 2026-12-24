@@ -101,6 +101,9 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
       pitacoEntryFeeCents: 2500,
     };
     const mockLivePix: LivePixClient = {
+      async getAccount() {
+        return { username: "devfurlaneto", displayName: "devfurlaneto" };
+      },
       async createPayment({ amountCents }) {
         const ref = `ref-${crypto.randomUUID().slice(0, 8)}`;
         paidRefs.set(ref, { id: `pay-${ref}`, reference: ref, amount: amountCents });
@@ -117,6 +120,26 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
       async findPaymentByReference(reference) {
         const item = paidRefs.get(reference);
         return item ? { ...item, proof: "E2EPROOF", currency: "BRL" } : null;
+      },
+      async getMessage(messageId) {
+        if (messageId === "msg-pedro-1") {
+          return {
+            id: "msg-pedro-1",
+            proof: "E2EMSG",
+            reference: "ref-msg-1",
+            username: "  pedro ",
+            message: "pitaco",
+            amount: 2500,
+            fee: 0,
+            coverFees: false,
+            currency: "BRL",
+            createdAt: new Date().toISOString(),
+          };
+        }
+        return null;
+      },
+      async listMessages() {
+        return [];
       },
       async ensureWebhook(url) {
         return { id: "wh-e2e-1", url, created: true };
@@ -502,6 +525,20 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     const mariaPitacoBefore = await reqJson(app, freshMariaJar, "GET", "/api/pitaco");
     expect(mariaPitacoBefore.status).toBe(200);
     expect((mariaPitacoBefore.data as PitacoStateResponse).me.hasPaid).toBe(false);
+    expect((mariaPitacoBefore.data as PitacoStateResponse).livepixPageUrl).toBe(
+      "https://livepix.gg/devfurlaneto",
+    );
+
+    // LivePix message webhook matches Pedro by normalized username and unlocks automatically!
+    const msgWh = await reqJson(app, new Map(), "POST", "/api/webhooks/livepix?secret=lp-wh-secret", {
+      userId: "lp-owner",
+      clientId: "lp-client-1",
+      event: "new",
+      resource: { id: "msg-pedro-1", reference: "ref-msg-1", type: "message" },
+    });
+    expect(msgWh.status).toBe(200);
+    const pedroPitacoAfterMsg = await reqJson(app, pedroJar, "GET", "/api/pitaco");
+    expect((pedroPitacoAfterMsg.data as PitacoStateResponse).me.hasPaid).toBe(true);
 
     const checkoutRes = await reqJson(app, freshMariaJar, "POST", "/api/pitaco/checkout");
     expect(checkoutRes.status).toBe(201);
@@ -565,11 +602,11 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     });
     expect(blockedEdit.status).toBe(409);
 
-    // Ranking shows Maria as winner with 2/2 hits and R$ 50 pot (2 paid)
+    // Ranking shows Maria as winner with 2/2 hits and R$ 75 pot (3 paid: Pedro via message, Maria via payment, Joao manual)
     const revealedState = await reqJson(app, freshMariaJar, "GET", "/api/pitaco");
     expect(revealedState.status).toBe(200);
     const pData = revealedState.data as PitacoStateResponse;
-    expect(pData.potCents).toBe(5000);
+    expect(pData.potCents).toBe(7500);
     expect(pData.reveal?.ranking[0]?.username).toBe("Maria");
     expect(pData.reveal?.ranking[0]?.correctCount).toBe(2);
     expect(pData.reveal?.ranking[0]?.isWinner).toBe(true);

@@ -124,3 +124,42 @@ export function scorePitacoRanking(params: {
     guesses: row.guesses,
   }));
 }
+
+export function normalizePitacoNick(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .replace(/^@+/, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+export function matchLivePixMessageToUser<T extends { id: string; username: string }>(
+  msg: { username: string; message?: string },
+  participants: T[],
+): T | null {
+  const senderNorm = normalizePitacoNick(msg.username || "");
+  if (senderNorm) {
+    const exact = participants.find((u) => normalizePitacoNick(u.username) === senderNorm);
+    if (exact) return exact;
+  }
+
+  // Fallback: usuário digitou o próprio nick no corpo da mensagem
+  const bodyNorm = normalizePitacoNick(msg.message || "");
+  if (bodyNorm) {
+    const exactBody = participants.find((u) => normalizePitacoNick(u.username) === bodyNorm);
+    if (exactBody) return exactBody;
+
+    // Palavra inteira única na mensagem (evita falsos positivos se bater com mais de 1 participante)
+    const tokenMatches = participants.filter((u) => {
+      const nick = normalizePitacoNick(u.username);
+      if (nick.length < 2) return false;
+      const escaped = nick.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(bodyNorm);
+    });
+    if (tokenMatches.length === 1) return tokenMatches[0]!;
+  }
+
+  return null;
+}

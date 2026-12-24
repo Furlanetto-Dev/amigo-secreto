@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
 import {
+  ArrowRight,
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   Dices,
   ExternalLink,
   FileSearch,
@@ -98,8 +101,10 @@ export function PitacoTab({ me }: { me: MeResponse }) {
   const [onlyUnlinked, setOnlyUnlinked] = useState(false);
 
   const [saving, setSaving] = useState(false);
-  const [paying, setPaying] = useState(false);
   const [syncingPayment, setSyncingPayment] = useState(false);
+  const [showPaymentStep, setShowPaymentStep] = useState(false);
+  const [copiedMyName, setCopiedMyName] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [inspectRankingUserId, setInspectRankingUserId] = useState<string | null>(null);
 
   const players = me.participants;
@@ -305,16 +310,51 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     }
   }
 
-  async function handleStartCheckout() {
-    setPaying(true);
-    setError(null);
-    try {
-      const res = await api.createPitacoCheckout();
-      window.location.href = res.checkoutUrl;
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Erro ao abrir checkout do LivePix.");
-      setPaying(false);
-    }
+  useEffect(() => {
+    const pageUrl = state?.livepixPageUrl;
+    if (!showPaymentStep || !pageUrl) return;
+    let cancelled = false;
+    QRCode.toDataURL(pageUrl, {
+      width: 240,
+      margin: 2,
+      color: {
+        dark: "#0b0b0d",
+        light: "#ededf0",
+      },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showPaymentStep, state?.livepixPageUrl]);
+
+  // Verifica automaticamente a cada 6s enquanto o painel do QR Code está aberto
+  useEffect(() => {
+    if (!showPaymentStep || !state || state.me.hasPaid || !state.livepixConfigured) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await api.syncPitacoPayment();
+        if (res.paid) {
+          setNotice("Pix identificado pelo seu nome! Seu Quadro de Fios foi liberado.");
+          setShowPaymentStep(false);
+          await loadPitaco(false);
+        }
+      } catch {
+        // ignora erro temporário de rede
+      }
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [loadPitaco, showPaymentStep, state]);
+
+  async function handleCopyMyName() {
+    await navigator.clipboard.writeText(me.user.username);
+    setCopiedMyName(true);
+    window.setTimeout(() => setCopiedMyName(false), 2500);
   }
 
   async function handleCheckPayment() {
@@ -324,11 +364,12 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     try {
       const res = await api.syncPitacoPayment();
       if (res.paid) {
-        setNotice("Pagamento confirmado! Seu Quadro de Fios foi liberado.");
+        setNotice("Pix confirmado pelo seu nome! Seu Quadro de Fios foi liberado.");
+        setShowPaymentStep(false);
         await loadPitaco(false);
       } else {
         setNotice(
-          "Pagamento ainda não constou no LivePix. Se acabou de pagar, aguarde alguns segundos e clique novamente.",
+          `Ainda não encontramos um Pix de ${formatBrl(state?.entryFeeCents ?? 2500)} com o nome "${me.user.username}". Se acabou de pagar, aguarde alguns segundos e clique novamente (ou peça ao organizador para liberar).`,
         );
       }
     } catch (err) {
@@ -576,55 +617,137 @@ export function PitacoTab({ me }: { me: MeResponse }) {
               </li>
             </ul>
 
-            <div className="space-y-2.5">
-              {state.livepixConfigured ? (
-                <>
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    className="w-full"
-                    disabled={paying || syncingPayment}
-                    onClick={() => void handleStartCheckout()}
-                  >
-                    <QrCode className="h-4 w-4" />
-                    {paying
-                      ? "Abrindo checkout LivePix..."
-                      : `Pagar ${formatBrl(state.entryFeeCents)} via LivePix`}
-                    <ExternalLink className="h-3.5 w-3.5 opacity-75" />
-                  </Button>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    {state.me.pendingCheckoutUrl ? (
-                      <a
-                        href={state.me.pendingCheckoutUrl}
-                        className="font-mono text-[11px] text-soft underline underline-offset-4 hover:text-ink"
-                      >
-                        Reabrir último link Pix
-                      </a>
-                    ) : (
-                      <span className="font-mono text-[11px] text-faint">
-                        Liberação automática após o Pix
-                      </span>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={syncingPayment}
-                      onClick={() => void handleCheckPayment()}
-                    >
-                      <RefreshCw
-                        className={cn("h-3.5 w-3.5", syncingPayment && "animate-spin")}
-                      />
-                      {syncingPayment ? "Verificando..." : "Já paguei · verificar"}
-                    </Button>
-                  </div>
-                </>
+            <div className="space-y-3">
+              {!showPaymentStep ? (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  className="w-full"
+                  onClick={() => {
+                    setShowPaymentStep(true);
+                    setNotice(null);
+                    setError(null);
+                  }}
+                >
+                  <QrCode className="h-4 w-4" />
+                  Entrar no Pitaco · {formatBrl(state.entryFeeCents)}
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
               ) : (
-                <div className="rounded-lg border border-line-hi bg-surface px-4 py-3 text-[13px] text-soft">
-                  Faça o Pix de{" "}
-                  <strong className="text-ink">{formatBrl(state.entryFeeCents)}</strong> no LivePix
-                  do organizador e avise para liberar seu acesso no painel{" "}
-                  <span className="font-mono text-ink">/admin</span>.
+                <div className="space-y-4 rounded-xl border border-secreto/35 bg-surface/80 p-5 animate-fade-in">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="type-label text-secreto">Como liberar seu acesso</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPaymentStep(false)}
+                      className="font-mono text-[11px] text-soft hover:text-ink"
+                    >
+                      Voltar
+                    </button>
+                  </div>
+
+                  {/* Passo 1: Copiar exatamente o nome cadastrado */}
+                  <div className="space-y-2 rounded-lg border border-line-hi bg-panel p-3.5">
+                    <p className="text-[13px] font-semibold text-ink">
+                      1. Copie exatamente o seu nome cadastrado
+                    </p>
+                    <p className="text-[12px] text-soft">
+                      Cole esse nome no campo <strong className="text-ink">Nome</strong> do LivePix
+                      para o sistema bater com a sua conta e liberar automaticamente.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <div className="flex-1 rounded-md border border-line bg-surface px-3 py-2 font-mono text-[13px] font-semibold text-ink">
+                        {me.user.username}
+                      </div>
+                      <Button variant="primary" size="sm" onClick={() => void handleCopyMyName()}>
+                        {copiedMyName ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            Copiado!
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copiar meu nome
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Passo 2: QR Code + Link LivePix */}
+                  <div className="space-y-3 rounded-lg border border-line-hi bg-panel p-3.5">
+                    <p className="text-[13px] font-semibold text-ink">
+                      2. Envie {formatBrl(state.entryFeeCents)} pelo LivePix
+                    </p>
+                    {state.livepixPageUrl ? (
+                      <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                        <div className="flex h-[156px] w-[156px] shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line-hi bg-ink p-2">
+                          {qrDataUrl ? (
+                            <img
+                              src={qrDataUrl}
+                              alt="QR Code da página LivePix"
+                              className="h-full w-full rounded-md"
+                            />
+                          ) : (
+                            <QrCode className="h-10 w-10 text-on-accent/40" />
+                          )}
+                        </div>
+                        <div className="flex-1 space-y-2.5 text-[12px] text-soft">
+                          <p>
+                            Escaneie o QR Code com a câmera do celular ou abra o link abaixo, cole{" "}
+                            <strong className="text-ink">{me.user.username}</strong> no campo{" "}
+                            <strong className="text-ink">Nome</strong> e envie{" "}
+                            <strong className="text-secreto">
+                              {formatBrl(state.entryFeeCents)}
+                            </strong>
+                            .
+                          </p>
+                          <a
+                            href={state.livepixPageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-line-hi bg-surface px-3 text-[13px] font-semibold text-ink transition-colors hover:bg-surface-hi"
+                          >
+                            Abrir LivePix
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                          <p className="font-mono text-[10px] text-faint break-all">
+                            {state.livepixPageUrl}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[12px] text-soft">
+                        Faça o Pix de{" "}
+                        <strong className="text-ink">{formatBrl(state.entryFeeCents)}</strong> no
+                        LivePix do organizador colocando{" "}
+                        <strong className="text-ink">{me.user.username}</strong> no nome e avise
+                        para liberar no painel.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Passo 3: Verificação automática / manual */}
+                  {state.livepixConfigured ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-secreto">
+                        <RefreshCw className="h-3 w-3 animate-spin" />
+                        Aguardando confirmação automática...
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={syncingPayment}
+                        onClick={() => void handleCheckPayment()}
+                      >
+                        <RefreshCw
+                          className={cn("h-3.5 w-3.5", syncingPayment && "animate-spin")}
+                        />
+                        {syncingPayment ? "Verificando..." : "Já paguei · verificar agora"}
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>

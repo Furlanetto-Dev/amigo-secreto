@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
+import { Download, LogOut, RefreshCw, ShieldCheck, Trophy } from "lucide-react";
 import {
   decryptEnvelope,
   encryptForRecipient,
@@ -308,7 +308,6 @@ export function App() {
       badge: me.user.hasSubmittedProfile && !me.user.needsProfileReencrypt ? "OK" : "!",
     },
     { value: "chat", label: "Chat anônimo" },
-    { value: "pitaco", label: "Pitaco" },
     { value: "rules", label: "Regras" },
   ];
 
@@ -334,6 +333,25 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {me.phase === "drawn" ? (
+              <button
+                type="button"
+                onClick={() => setTab("pitaco")}
+                title="Bolão do Pitaco · Ganhe dinheiro!"
+                className={`group relative inline-flex h-9 min-w-[138px] items-center justify-center gap-1.5 overflow-hidden rounded-full border px-3.5 text-[12px] font-semibold transition-all duration-150 ${
+                  activeTab === "pitaco"
+                    ? "border-secreto bg-secreto/18 text-secreto"
+                    : "border-secreto/40 bg-secreto/10 text-secreto hover:border-secreto hover:bg-secreto hover:text-on-accent"
+                }`}
+              >
+                <Trophy className="h-3.5 w-3.5 shrink-0" />
+                <span className="group-hover:hidden">Pitaco</span>
+                <span className="hidden whitespace-nowrap group-hover:inline">
+                  Ganhe dinheiro!
+                </span>
+              </button>
+            ) : null}
+
             <div className="flex items-center gap-2 rounded-full border border-line bg-panel py-1 pr-3 pl-1">
               <Avatar name={me.user.username} seed={me.user.id} size="sm" />
               <span className="text-[13px] font-semibold text-ink">{me.user.username}</span>
@@ -360,7 +378,7 @@ export function App() {
       <main className="mx-auto max-w-4xl space-y-6 px-4 pt-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Segmented
-            value={activeTab}
+            value={activeTab === "pitaco" ? ("" as DashboardTab) : activeTab}
             onChange={setTab}
             options={me.phase === "open" ? openTabs : drawnTabs}
           />

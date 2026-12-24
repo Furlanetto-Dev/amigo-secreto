@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createLivePixClient } from "@/server/livepix";
-import { areGuessesEqual, scorePitacoRanking, validatePitacoGuesses } from "@/shared/pitaco";
+import {
+  areGuessesEqual,
+  matchLivePixMessageToUser,
+  scorePitacoRanking,
+  validatePitacoGuesses,
+} from "@/shared/pitaco";
 
 describe("Pitaco validation and scoring", () => {
   const ids = ["u1", "u2", "u3", "u4"];
@@ -85,6 +90,23 @@ describe("Pitaco validation and scoring", () => {
       [3, "Moltt", 0, false],
       [4, "Ana", 0, false],
     ]);
+  });
+
+  test("matchLivePixMessageToUser matches by normalized nick or unique mention in message", () => {
+    const users = [
+      { id: "1", username: "Jorge" },
+      { id: "2", username: "Letícia" },
+      { id: "3", username: "Moltt" },
+    ];
+    expect(matchLivePixMessageToUser({ username: "  @jorge  " }, users)?.id).toBe("1");
+    expect(matchLivePixMessageToUser({ username: "leticia" }, users)?.id).toBe("2");
+    expect(
+      matchLivePixMessageToUser({ username: "anonimo", message: "pix do moltt pro bolao" }, users)
+        ?.id,
+    ).toBe("3");
+    expect(
+      matchLivePixMessageToUser({ username: "desconhecido", message: "oi" }, users),
+    ).toBeNull();
   });
 });
 

@@ -13,6 +13,7 @@ import {
   createLivePixClient,
   LivePixError,
   type LivePixClient,
+  type LivePixMessage,
 } from "@/server/livepix";
 import {
   ADMIN_COOKIE,
@@ -42,7 +43,12 @@ import {
 } from "@/server/db/schema";
 import { importRsaPublicKey } from "@/shared/crypto";
 import { generateDerangement } from "@/shared/draw";
-import { areGuessesEqual, scorePitacoRanking, validatePitacoGuesses } from "@/shared/pitaco";
+import {
+  areGuessesEqual,
+  matchLivePixMessageToUser,
+  scorePitacoRanking,
+  validatePitacoGuesses,
+} from "@/shared/pitaco";
 import {
   adminCountdownSchema,
   adminLoginSchema,
@@ -180,6 +186,79 @@ export function createApp(deps: {
     const proto = c.req.header("x-forwarded-proto") || "http";
     const host = c.req.header("x-forwarded-host") || c.req.header("host") || `localhost:${config.port}`;
     return `${proto}://${host}`;
+  }
+
+  async function resolveLivePixPageUrl(): Promise<string | null> {
+    if (config.livepixPageUrl) return config.livepixPageUrl;
+    if (!livepixClient) return null;
+    try {
+      const account = await livepixClient.getAccount();
+      return `https://livepix.gg/${encodeURIComponent(account.username)}`;
+    } catch {
+      return null;
+    }
+  }
+
+  function isLivePixMessageEligible(
+    msg: LivePixMessage,
+    state: typeof eventState.$inferSelect,
+  ): boolean {
+    if (msg.currency.toUpperCase() !== "BRL") return false;
+    if (msg.amount < config.pitacoEntryFeeCents) return false;
+    if (msg.createdAt) {
+      const msgTime = Date.parse(msg.createdAt);
+      if (Number.isFinite(msgTime)) {
+        const minTime = state.drawnAt
+          ? state.drawnAt.getTime() - 5 * 60_000
+          : Date.now() - 48 * 60 * 60_000;
+        if (msgTime < minTime) return false;
+      }
+    }
+    return true;
+  }
+
+  async function tryGrantUserFromLivePixMessage(params: {
+    msg: LivePixMessage;
+    state: typeof eventState.$inferSelect;
+    candidates: Array<{ id: string; username: string }>;
+  }): Promise<{ grantedUserId: string | null }> {
+    if (!isLivePixMessageEligible(params.msg, params.state)) {
+      return { grantedUserId: null };
+    }
+
+    const matched = matchLivePixMessageToUser(
+      { username: params.msg.username, message: params.msg.message },
+      params.candidates,
+    );
+    if (!matched) {
+      return { grantedUserId: null };
+    }
+
+    // Evita reutilizar a mesma transação do LivePix em duas contas diferentes
+    const [alreadyUsed] = await db
+      .select({ userId: pitacoEntries.userId })
+      .from(pitacoEntries)
+      .where(eq(pitacoEntries.livepixPaymentId, params.msg.id))
+      .limit(1);
+    if (alreadyUsed) {
+      return { grantedUserId: alreadyUsed.userId === matched.id ? matched.id : null };
+    }
+
+    const now = new Date();
+    await db
+      .insert(pitacoEntries)
+      .values({
+        userId: matched.id,
+        paidAt: now,
+        paymentSource: "livepix",
+        paymentAmountCents: config.pitacoEntryFeeCents,
+        livepixPaymentId: params.msg.id,
+        livepixReference: params.msg.reference || null,
+        updatedAt: now,
+      })
+      .onConflictDoNothing({ target: pitacoEntries.userId });
+
+    return { grantedUserId: matched.id };
   }
 
   async function markLivePixPaymentPaid(params: {
@@ -1046,10 +1125,12 @@ export function createApp(deps: {
 
     const potCents = entries.reduce((sum, e) => sum + e.paymentAmountCents, 0);
     const submittedGuessesCount = entries.filter((e) => e.guesses !== null).length;
+    const livepixPageUrl = await resolveLivePixPageUrl();
 
     const payload: PitacoStateResponse = {
       entryFeeCents: config.pitacoEntryFeeCents,
       livepixConfigured: livepixClient !== null,
+      livepixPageUrl,
       potCents,
       paidUserIds: entries.map((e) => e.userId),
       submittedGuessesCount,
@@ -1150,6 +1231,32 @@ export function createApp(deps: {
       return c.json({ paid: false });
     }
 
+    const state = await getEventStateRow(db);
+
+    // 1) Verifica mensagens recentes da página pública LivePix batendo o nick cadastrado
+    try {
+      const recentMessages = await livepixClient.listMessages(50);
+      const allUsers = await db
+        .select({ id: users.id, username: users.username })
+        .from(users);
+      for (const msg of recentMessages) {
+        const res = await tryGrantUserFromLivePixMessage({
+          msg,
+          state,
+          candidates: allUsers,
+        });
+        if (res.grantedUserId === currentUser.id) {
+          return c.json({ paid: true });
+        }
+      }
+    } catch (err) {
+      if (err instanceof LivePixError) {
+        return c.json({ error: err.message }, err.status as 502);
+      }
+      throw err;
+    }
+
+    // 2) Fallback: verifica eventuais checkouts diretos pendentes por reference
     const pendingRows = await db
       .select()
       .from(pitacoPayments)
@@ -1277,12 +1384,44 @@ export function createApp(deps: {
       return c.json({ error: "clientId não corresponde à aplicação." }, 403);
     }
 
-    if (evt.event !== "new" || evt.resource.type !== "payment") {
+    if (evt.event !== "new") {
       return c.json({ message: "Event ignored" }, 200);
     }
 
     if (!livepixClient) {
       return c.json({ error: "Cliente LivePix não configurado." }, 503);
+    }
+
+    // Fluxo 1: Doação/mensagem na página pública do LivePix -> bate pelo nick cadastrado
+    if (evt.resource.type === "message") {
+      let msg: LivePixMessage | null;
+      try {
+        msg = await livepixClient.getMessage(evt.resource.id);
+      } catch (err) {
+        if (err instanceof LivePixError) {
+          return c.json({ error: err.message }, 502);
+        }
+        throw err;
+      }
+      if (!msg) {
+        return c.json({ message: "Message not found" }, 200);
+      }
+      const state = await getEventStateRow(db);
+      if (state.phase === "drawn") {
+        const allUsers = await db
+          .select({ id: users.id, username: users.username })
+          .from(users);
+        await tryGrantUserFromLivePixMessage({
+          msg,
+          state,
+          candidates: allUsers,
+        });
+      }
+      return c.json({ message: "Event processed successfully" }, 200);
+    }
+
+    if (evt.resource.type !== "payment") {
+      return c.json({ message: "Event ignored" }, 200);
     }
 
     const [paymentRow] = await db

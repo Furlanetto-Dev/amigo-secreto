@@ -129,6 +129,7 @@ export interface PitacoOfficialPair {
 export interface PitacoStateResponse {
   entryFeeCents: number;
   livepixConfigured: boolean;
+  livepixPageUrl: string | null;
   potCents: number;
   paidUserIds: string[];
   submittedGuessesCount: number;
