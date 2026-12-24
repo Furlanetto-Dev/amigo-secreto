@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import {
   ArrowRight,
@@ -26,6 +26,18 @@ import { Avatar, Badge, Button, cardClass, cn } from "@/web/components/ui";
 
 const ROW_H = 58;
 const ROW_GAP = 10;
+const JACKPOT_THRESHOLD_CENTS = 7500; // > R$ 75 ativa animação de cassino no prize pool
+
+const CASINO_DROPS = [
+  { left: "16%", delay: "0s", dur: "3.1s", label: "+R$" },
+  { left: "32%", delay: "0.9s", dur: "3.7s", label: "R$" },
+  { left: "49%", delay: "0.4s", dur: "2.9s", label: "✦" },
+  { left: "66%", delay: "1.5s", dur: "3.5s", label: "+R$" },
+  { left: "82%", delay: "0.7s", dur: "3.3s", label: "R$" },
+  { left: "24%", delay: "2.1s", dur: "3.8s", label: "✦" },
+  { left: "58%", delay: "2.4s", dur: "3.2s", label: "R$" },
+  { left: "75%", delay: "1.9s", dur: "3.6s", label: "+R$" },
+] as const;
 
 function formatBrl(cents: number): string {
   const reais = cents / 100;
@@ -101,6 +113,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [svgWidth, setSvgWidth] = useState(260);
+  const [displayPotCents, setDisplayPotCents] = useState(0);
   const [dragCord, setDragCord] = useState<{
     giverId: string;
     x: number;
@@ -270,6 +283,42 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [state?.me.hasPaid, visibleGivers.length]);
+
+  // Anima o valor do pote subindo tipo contador de cassino quando passa de R$ 75
+  const potCentsValue = state?.potCents ?? 0;
+  const isJackpotPot = potCentsValue > JACKPOT_THRESHOLD_CENTS;
+
+  useEffect(() => {
+    if (!isJackpotPot) {
+      setDisplayPotCents(potCentsValue);
+      return;
+    }
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setDisplayPotCents(potCentsValue);
+      return;
+    }
+
+    const durationMs = 1100;
+    const startTime = performance.now();
+    const startVal = Math.max(0, Math.round(potCentsValue * 0.25));
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - (1 - progress) ** 3;
+      const current = Math.round(startVal + (potCentsValue - startVal) * eased);
+      // Mantém múltiplos de R$ 1 enquanto rola se o valor final for inteiro
+      const rounded = potCentsValue % 100 === 0 ? Math.round(current / 100) * 100 : current;
+      setDisplayPotCents(progress >= 1 ? potCentsValue : rounded);
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isJackpotPot, potCentsValue]);
 
   // Listeners globais enquanto o usuário clica e arrasta uma corda
   const isDragging = dragCord !== null;
@@ -913,8 +962,13 @@ export function PitacoTab({ me }: { me: MeResponse }) {
               {isLocked ? "Pitaco Travado · Aguardando Revelação" : "Bolão do Pitaco"}
             </span>
             <span className="font-mono text-[11px] text-faint">·</span>
-            <span className="font-mono text-[11px] text-secreto">
-              Pote {formatBrl(state.potCents)}
+            <span
+              className={cn(
+                "font-mono text-[11px]",
+                isJackpotPot ? "font-semibold text-warn" : "text-secreto",
+              )}
+            >
+              Pote {formatBrl(displayPotCents)}
             </span>
             <span className="font-mono text-[11px] text-faint">·</span>
             <span className="font-mono text-[11px] text-soft">
@@ -1122,13 +1176,60 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                 })}
               </div>
 
-              {/* Center SVG Bezier Cord Layer */}
-              <svg
-                ref={svgRef}
-                viewBox={`0 0 ${svgWidth} ${boardHeight}`}
-                style={{ height: boardHeight }}
-                className="pointer-events-none z-20 block w-full overflow-visible"
-              >
+              {/* Center SVG Bezier Cord Layer + Prize Pool Watermark */}
+              <div className="relative overflow-visible" style={{ height: boardHeight }}>
+                {/* Prize Pool Watermark no centro do tabuleiro (atrás das cordas) */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none sticky top-44 flex flex-col items-center justify-center overflow-hidden py-10 select-none"
+                >
+                  {isJackpotPot ? (
+                    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                      {CASINO_DROPS.map((drop, i) => (
+                        <span
+                          key={i}
+                          className="hs-coin-fall absolute top-0 font-mono text-[11px] font-semibold text-warn/55"
+                          style={
+                            {
+                              left: drop.left,
+                              "--delay": drop.delay,
+                              "--dur": drop.dur,
+                            } as CSSProperties
+                          }
+                        >
+                          {drop.label}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <span
+                    className={cn(
+                      "font-mono text-[10px] uppercase tracking-[0.22em]",
+                      isJackpotPot ? "text-warn/55" : "text-faint/55",
+                    )}
+                  >
+                    {isJackpotPot ? "JACKPOT · PRIZE POOL" : "PRIZE POOL"}
+                  </span>
+                  <span
+                    className={cn(
+                      "mt-1 font-mono text-[38px] font-semibold tracking-tight sm:text-[48px]",
+                      isJackpotPot ? "hs-jackpot-pulse" : "text-secreto/18",
+                    )}
+                  >
+                    {formatBrl(displayPotCents)}
+                  </span>
+                  <span className="mt-0.5 font-mono text-[10px] text-faint/50">
+                    {state.paidUserIds.length}/{players.length} no bolão
+                  </span>
+                </div>
+
+                <svg
+                  ref={svgRef}
+                  viewBox={`0 0 ${svgWidth} ${boardHeight}`}
+                  style={{ height: boardHeight }}
+                  className="pointer-events-none absolute inset-0 z-20 block w-full overflow-visible"
+                >
                 {/* Live click-and-hold dragging cord following the mouse */}
                 {!isLocked && dragCord?.moved && giverIdxMap.has(dragCord.giverId) ? (
                   (() => {
@@ -1220,6 +1321,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                   );
                 })}
               </svg>
+              </div>
 
               {/* Right Column: Targets */}
               <div className="flex flex-col" style={{ gap: ROW_GAP }}>
