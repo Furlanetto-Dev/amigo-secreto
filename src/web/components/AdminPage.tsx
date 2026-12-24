@@ -816,9 +816,35 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                         {(() => {
                           const paidInfo = pitaco?.paidUsers.find((u) => u.userId === p.id);
                           const isPaid = Boolean(paidInfo);
+                          if (isPaid) {
+                            return (
+                              <>
+                                <Badge tone="ok">
+                                  <Trophy className="h-3 w-3" />
+                                  {paidInfo?.hasGuesses ? "Pitaco OK" : "Pitaco pago"}
+                                </Badge>
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  disabled={
+                                    busy ||
+                                    pitacoBusyId === p.id ||
+                                    Boolean(pitaco?.revealedAt)
+                                  }
+                                  onClick={() =>
+                                    void handleTogglePitacoGrant(p.id, true, p.username)
+                                  }
+                                  title={`Revogar acesso ao Pitaco de ${p.username}`}
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                  {pitacoBusyId === p.id ? "Removendo..." : "Tirar Pitaco"}
+                                </Button>
+                              </>
+                            );
+                          }
                           return (
                             <Button
-                              variant={isPaid ? "secondary" : "ghost"}
+                              variant="ghost"
                               size="sm"
                               disabled={
                                 busy ||
@@ -826,22 +852,12 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                                 Boolean(pitaco?.revealedAt)
                               }
                               onClick={() =>
-                                void handleTogglePitacoGrant(p.id, isPaid, p.username)
+                                void handleTogglePitacoGrant(p.id, false, p.username)
                               }
-                              title={
-                                isPaid
-                                  ? `Pago (${paidInfo?.paymentSource}) · clique para revogar`
-                                  : `Liberar acesso manual ao Pitaco para ${p.username}`
-                              }
+                              title={`Liberar acesso manual ao Pitaco para ${p.username}`}
                             >
-                              <Trophy
-                                className={`h-3.5 w-3.5 ${isPaid ? "text-secreto" : "text-soft"}`}
-                              />
-                              {isPaid
-                                ? paidInfo?.hasGuesses
-                                  ? "Pitaco OK"
-                                  : "Pago"
-                                : "Liberar Pitaco"}
+                              <Trophy className="h-3.5 w-3.5 text-soft" />
+                              {pitacoBusyId === p.id ? "Liberando..." : "Liberar Pitaco"}
                             </Button>
                           );
                         })()}

@@ -234,7 +234,7 @@ export function createApp(deps: {
       return { grantedUserId: null };
     }
 
-    // Evita reutilizar a mesma transação do LivePix em duas contas diferentes
+    // Evita reutilizar a mesma transação do LivePix em duas contas diferentes ou reativar Pix revogado
     const [alreadyUsed] = await db
       .select({ userId: pitacoEntries.userId })
       .from(pitacoEntries)
@@ -242,6 +242,14 @@ export function createApp(deps: {
       .limit(1);
     if (alreadyUsed) {
       return { grantedUserId: alreadyUsed.userId === matched.id ? matched.id : null };
+    }
+    const [alreadyConsumedPayment] = await db
+      .select({ id: pitacoPayments.id })
+      .from(pitacoPayments)
+      .where(eq(pitacoPayments.livepixPaymentId, params.msg.id))
+      .limit(1);
+    if (alreadyConsumedPayment) {
+      return { grantedUserId: null };
     }
 
     const now = new Date();
@@ -1573,7 +1581,34 @@ export function createApp(deps: {
     }
 
     const id = c.req.param("id");
-    await db.delete(pitacoEntries).where(eq(pitacoEntries.userId, id));
+    await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(pitacoEntries)
+        .where(eq(pitacoEntries.userId, id))
+        .limit(1);
+
+      // Marca eventual transação LivePix como revogada para não re-liberar automaticamente na próxima checagem
+      if (existing?.livepixPaymentId) {
+        await tx
+          .insert(pitacoPayments)
+          .values({
+            userId: id,
+            reference: `revoked:${existing.livepixPaymentId}`,
+            checkoutUrl: "revoked",
+            amountCents: existing.paymentAmountCents,
+            status: "revoked",
+            livepixPaymentId: existing.livepixPaymentId,
+          })
+          .onConflictDoNothing({ target: pitacoPayments.livepixPaymentId });
+      }
+      await tx
+        .update(pitacoPayments)
+        .set({ status: "revoked" })
+        .where(eq(pitacoPayments.userId, id));
+
+      await tx.delete(pitacoEntries).where(eq(pitacoEntries.userId, id));
+    });
     return c.json({ ok: true });
   });
 

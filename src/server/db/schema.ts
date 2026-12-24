@@ -138,7 +138,7 @@ export const pitacoPayments = pgTable(
     reference: text("reference").notNull().unique(),
     checkoutUrl: text("checkout_url").notNull(),
     amountCents: integer("amount_cents").notNull().default(2500),
-    status: text("status").$type<"pending" | "paid">().notNull().default("pending"),
+    status: text("status").$type<"pending" | "paid" | "revoked">().notNull().default("pending"),
     livepixPaymentId: text("livepix_payment_id").unique(),
     livepixProof: text("livepix_proof"),
     paidAt: timestamp("paid_at", { withTimezone: true }),
