@@ -35,6 +35,31 @@ import { clearUserChatDrafts } from "@/web/lib/chatDrafts";
 
 type DashboardTab = "home" | "target" | "shipping" | "chat" | "pitaco" | "rules";
 
+const TAB_STORAGE_KEY = "hype_active_tab";
+
+function isDashboardTab(value: string | null): value is DashboardTab {
+  return (
+    value === "home" ||
+    value === "target" ||
+    value === "shipping" ||
+    value === "chat" ||
+    value === "pitaco" ||
+    value === "rules"
+  );
+}
+
+function readInitialTab(): DashboardTab {
+  const param = new URLSearchParams(window.location.search).get("tab");
+  if (isDashboardTab(param)) return param;
+  try {
+    const saved = window.sessionStorage.getItem(TAB_STORAGE_KEY);
+    if (isDashboardTab(saved)) return saved;
+  } catch {
+    // ignora se sessionStorage indisponível
+  }
+  return "home";
+}
+
 export function App() {
   const [route, setRoute] = useState<string>(() => window.location.pathname);
   const [loading, setLoading] = useState(true);
@@ -45,20 +70,7 @@ export function App() {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [buildMeta, setBuildMeta] = useState<BuildMeta>({ commit: null, builtAt: null });
   const [auditOpen, setAuditOpen] = useState(false);
-  const [tab, setTab] = useState<DashboardTab>(() => {
-    const param = new URLSearchParams(window.location.search).get("tab");
-    if (
-      param === "home" ||
-      param === "target" ||
-      param === "shipping" ||
-      param === "chat" ||
-      param === "pitaco" ||
-      param === "rules"
-    ) {
-      return param;
-    }
-    return "home";
-  });
+  const [tab, setTab] = useState<DashboardTab>(() => readInitialTab());
   const [refreshing, setRefreshing] = useState(false);
 
   // Estado da animacao ao vivo quando o sorteio roda com o participante conectado
@@ -180,6 +192,26 @@ export function App() {
 
   const isResetRoute = route.startsWith("/reset/");
 
+  // Mantém a aba atual ao dar F5 (URL ?tab=... + sessionStorage), sem precisar de SPA router
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(TAB_STORAGE_KEY, tab);
+    } catch {
+      // ignora
+    }
+    if (route === "/admin" || isResetRoute) return;
+    const url = new URL(window.location.href);
+    if (tab === "home") {
+      if (url.searchParams.has("tab")) {
+        url.searchParams.delete("tab");
+        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      }
+    } else if (url.searchParams.get("tab") !== tab) {
+      url.searchParams.set("tab", tab);
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+  }, [isResetRoute, route, tab]);
+
   useEffect(() => {
     if (route !== "/admin" && !isResetRoute) {
       void refreshState(false);
@@ -210,6 +242,12 @@ export function App() {
   async function handleLogout() {
     if (me) clearUserChatDrafts(me.user.id);
     clearSessionWrapKey();
+    try {
+      window.sessionStorage.removeItem(TAB_STORAGE_KEY);
+    } catch {
+      // ignora
+    }
+    setTab("home");
     lastAutoSyncKeyRef.current = null;
     prevPhaseRef.current = null;
     await api.logout();
