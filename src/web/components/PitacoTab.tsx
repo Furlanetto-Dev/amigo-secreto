@@ -378,7 +378,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     window.location.hostname.startsWith("staging.") ||
     window.location.hostname === "localhost" ||
     window.location.hostname === "127.0.0.1" ||
-    (state !== null && state.entryFeeCents < 2500);
+    (state !== null && state.entryFeeCents < 2000);
   const realPotCents = state?.potCents ?? 0;
   const effectivePotCents =
     isStagingEnv && stagingPotOverrideCents !== null ? stagingPotOverrideCents : realPotCents;
@@ -619,7 +619,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
         await loadPitaco(false);
       } else {
         setNotice(
-          `Ainda não encontramos um Pix de ${formatBrl(state?.entryFeeCents ?? 2500)} com o nome "${me.user.username}". Se acabou de pagar, aguarde alguns segundos e clique novamente (ou peça ao organizador para liberar).`,
+          `Ainda não encontramos um Pix de ${formatBrl(state?.entryFeeCents ?? 2000)} com o nome "${me.user.username}". Se acabou de pagar, aguarde alguns segundos e clique novamente (ou peça ao organizador para liberar).`,
         );
       }
     } catch (err) {

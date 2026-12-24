@@ -98,7 +98,7 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
       cookieSecure: false,
       livepixClientId: "lp-client-1",
       livepixWebhookSecret: "lp-wh-secret",
-      pitacoEntryFeeCents: 2500,
+      pitacoEntryFeeCents: 2000,
     };
     const mockLivePix: LivePixClient = {
       async getAccount() {
@@ -129,7 +129,7 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
             reference: "ref-msg-1",
             username: "  pedro ",
             message: "pitaco",
-            amount: 2500,
+            amount: 2000,
             fee: 0,
             coverFees: false,
             currency: "BRL",
@@ -602,11 +602,11 @@ describe.skipIf(!TEST_DB_URL)("Full Postgres API E2E flow", () => {
     });
     expect(blockedEdit.status).toBe(409);
 
-    // Ranking shows Maria as winner with 2/2 hits and R$ 75 pot (3 paid: Pedro via message, Maria via payment, Joao manual)
+    // Ranking shows Maria as winner with 2/2 hits and R$ 60 pot (3 paid: Pedro via message, Maria via payment, Joao manual)
     const revealedState = await reqJson(app, freshMariaJar, "GET", "/api/pitaco");
     expect(revealedState.status).toBe(200);
     const pData = revealedState.data as PitacoStateResponse;
-    expect(pData.potCents).toBe(7500);
+    expect(pData.potCents).toBe(6000);
     expect(pData.reveal?.ranking[0]?.username).toBe("Maria");
     expect(pData.reveal?.ranking[0]?.correctCount).toBe(2);
     expect(pData.reveal?.ranking[0]?.isWinner).toBe(true);

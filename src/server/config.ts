@@ -44,9 +44,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       ? env.COOKIE_SECURE === "true"
       : nodeEnv === "production";
 
-  const entryFeeRaw = Number(env.PITACO_ENTRY_FEE_CENTS || 2500);
+  const entryFeeRaw = Number(env.PITACO_ENTRY_FEE_CENTS || 2000);
   const pitacoEntryFeeCents =
-    Number.isFinite(entryFeeRaw) && entryFeeRaw >= 100 ? Math.round(entryFeeRaw) : 2500;
+    Number.isFinite(entryFeeRaw) && entryFeeRaw >= 100 ? Math.round(entryFeeRaw) : 2000;
 
   return {
     port: Number.isFinite(port) && port > 0 ? port : 8812,

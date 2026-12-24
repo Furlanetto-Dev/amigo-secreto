@@ -125,7 +125,7 @@ describe("createLivePixClient", () => {
       }
       if (url.endsWith("/v2/payments") && method === "POST") {
         const body = JSON.parse(String(init?.body)) as { amount: number; currency: string };
-        expect(body.amount).toBe(2500);
+        expect(body.amount).toBe(2000);
         expect(body.currency).toBe("BRL");
         return new Response(
           JSON.stringify({
@@ -141,7 +141,7 @@ describe("createLivePixClient", () => {
               id: "pay-1",
               proof: "E123",
               reference: "ref-abc",
-              amount: 2500,
+              amount: 2000,
               currency: "BRL",
             },
           }),
@@ -164,13 +164,13 @@ describe("createLivePixClient", () => {
     });
 
     const created = await client.createPayment({
-      amountCents: 2500,
+      amountCents: 2000,
       redirectUrl: "https://amigosecreto.furlanetto.me/?tab=pitaco&pitaco=paid",
     });
     expect(created.reference).toBe("ref-abc");
 
     const payment = await client.getPayment("pay-1");
-    expect(payment?.amount).toBe(2500);
+    expect(payment?.amount).toBe(2000);
 
     const wh = await client.ensureWebhook("https://amigosecreto.furlanetto.me/api/webhooks/livepix");
     expect(wh.id).toBe("wh-1");
