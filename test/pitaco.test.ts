@@ -10,14 +10,32 @@ import {
 describe("Pitaco validation and scoring", () => {
   const ids = ["u1", "u2", "u3", "u4"];
 
-  test("validates a valid bijection excluding own draw", () => {
-    const res = validatePitacoGuesses(
+  test("validates full and partial guesses excluding own draw", () => {
+    const full = validatePitacoGuesses(
       { u2: "u3", u3: "u4", u4: "u1" },
       { participantIds: ids, ownUserId: "u1", ownTargetId: "u2" },
     );
-    expect(res.ok).toBe(true);
-    if (res.ok) {
-      expect(res.normalized).toEqual({ u2: "u3", u3: "u4", u4: "u1" });
+    expect(full.ok).toBe(true);
+    if (full.ok) {
+      expect(full.normalized).toEqual({ u2: "u3", u3: "u4", u4: "u1" });
+    }
+
+    const partial = validatePitacoGuesses(
+      { u2: "u3" },
+      { participantIds: ids, ownUserId: "u1", ownTargetId: "u2" },
+    );
+    expect(partial.ok).toBe(true);
+    if (partial.ok) {
+      expect(partial.normalized).toEqual({ u2: "u3" });
+    }
+
+    const empty = validatePitacoGuesses(
+      {},
+      { participantIds: ids, ownUserId: "u1", ownTargetId: "u2" },
+    );
+    expect(empty.ok).toBe(true);
+    if (empty.ok) {
+      expect(empty.normalized).toEqual({});
     }
   });
 

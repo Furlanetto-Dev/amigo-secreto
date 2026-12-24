@@ -191,7 +191,7 @@ export const api = {
     }),
 
   savePitacoGuesses: (guesses: PitacoGuessMap) =>
-    request<{ ok: true; guessesSavedAt: string }>("/api/pitaco/guesses", {
+    request<{ ok: true; guessesSavedAt: string | null }>("/api/pitaco/guesses", {
       method: "PUT",
       body: JSON.stringify({ guesses }),
     }),

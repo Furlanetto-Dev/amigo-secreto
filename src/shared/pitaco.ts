@@ -22,8 +22,9 @@ export function validatePitacoGuesses(
 
   for (const giverId of editableGivers) {
     const receiverId = guesses[giverId];
-    if (!receiverId || typeof receiverId !== "string") {
-      return { ok: false, error: "Preencha todos os pares antes de salvar o seu Pitaco." };
+    if (!receiverId) continue;
+    if (typeof receiverId !== "string") {
+      return { ok: false, error: "Formato de palpite inválido." };
     }
     if (!idSet.has(receiverId)) {
       return { ok: false, error: "Um dos participantes selecionados não existe no sorteio." };

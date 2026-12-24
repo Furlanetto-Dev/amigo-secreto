@@ -195,6 +195,8 @@ export function PitacoTab({ me }: { me: MeResponse }) {
   const suppressClickRef = useRef(false);
 
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const saveSeqRef = useRef(0);
   const [syncingPayment, setSyncingPayment] = useState(false);
   const [showPaymentStep, setShowPaymentStep] = useState(false);
   const [copiedMyName, setCopiedMyName] = useState(false);
@@ -473,33 +475,56 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     setError(null);
   }
 
-  async function handleSave() {
-    if (!isComplete || isLocked) return;
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const payload: PitacoGuessMap = {};
-      for (const p of players) {
-        if (p.id === meId) continue;
-        const r = guesses[p.id];
-        if (r) payload[p.id] = r;
+  const persistGuesses = useCallback(
+    async (currentGuesses: Record<string, string | null>) => {
+      if (isLocked || !state?.me.hasPaid) return;
+      const seq = ++saveSeqRef.current;
+      setSaving(true);
+      setSaveFailed(false);
+      setError(null);
+      try {
+        const payload: PitacoGuessMap = {};
+        for (const p of players) {
+          if (p.id === meId) continue;
+          const r = currentGuesses[p.id];
+          if (r) payload[p.id] = r;
+        }
+        const res = await api.savePitacoGuesses(payload);
+        if (seq !== saveSeqRef.current) return;
+        setDirty(false);
+        setState((prev) =>
+          prev
+            ? {
+                ...prev,
+                me: {
+                  ...prev.me,
+                  guesses: Object.keys(payload).length > 0 ? payload : null,
+                  guessesSavedAt: res.guessesSavedAt,
+                },
+              }
+            : prev,
+        );
+      } catch (err) {
+        if (seq !== saveSeqRef.current) return;
+        setSaveFailed(true);
+        setError(err instanceof ApiError ? err.message : "Erro ao salvar seu Pitaco.");
+      } finally {
+        if (seq === saveSeqRef.current) {
+          setSaving(false);
+        }
       }
-      const res = await api.savePitacoGuesses(payload);
-      setDirty(false);
-      setNotice(
-        `Pitaco salvo sigilosamente às ${new Date(res.guessesSavedAt).toLocaleTimeString("pt-BR", {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}. Você pode editar até o organizador travar o bolão.`,
-      );
-      await loadPitaco(true);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Erro ao salvar seu Pitaco.");
-    } finally {
-      setSaving(false);
-    }
-  }
+    },
+    [isLocked, meId, players, state?.me.hasPaid],
+  );
+
+  // Salva automaticamente qualquer alteração (mesmo com palpites parciais)
+  useEffect(() => {
+    if (!dirty || isLocked || !state?.me.hasPaid) return;
+    const timer = window.setTimeout(() => {
+      void persistGuesses(guesses);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [dirty, guesses, isLocked, persistGuesses, state?.me.hasPaid]);
 
   useEffect(() => {
     const pageUrl = state?.livepixPageUrl;
@@ -1057,19 +1082,28 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                 <RotateCcw className="h-3.5 w-3.5" />
                 Limpar
               </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!isComplete || saving || (!dirty && Boolean(state.me.guessesSavedAt))}
-                onClick={() => void handleSave()}
-              >
-                <Check className="h-3.5 w-3.5" />
-                {saving
-                  ? "Salvando..."
-                  : state.me.guessesSavedAt && !dirty
-                    ? "Salvo"
-                    : "Salvar pitaco"}
-              </Button>
+              {saveFailed ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void persistGuesses(guesses)}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Tentar salvar
+                </Button>
+              ) : saving || dirty ? (
+                <Badge tone="neutral">
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  Salvando...
+                </Badge>
+              ) : state.me.guessesSavedAt ? (
+                <Badge tone="ok">
+                  <Check className="h-3 w-3" />
+                  Salvo
+                </Badge>
+              ) : (
+                <Badge tone="neutral">Auto-save</Badge>
+              )}
             </>
           ) : (
             <Badge tone="warn">
@@ -1101,9 +1135,8 @@ export function PitacoTab({ me }: { me: MeResponse }) {
 
           {visibleGivers.length === 0 ? (
             <div className="py-12 text-center text-[14px] text-soft">
-              Todos os pares já estão ligados! Desative o filtro{" "}
-              <strong className="text-ink">Só livres</strong> para revisar ou clique em{" "}
-              <strong className="text-ink">Salvar pitaco</strong>.
+              Todos os pares já estão ligados e salvos automaticamente! Desative o filtro{" "}
+              <strong className="text-ink">Só livres</strong> para revisar.
             </div>
           ) : (
             <div
@@ -1439,12 +1472,12 @@ export function PitacoTab({ me }: { me: MeResponse }) {
           <Clock className="h-3 w-3" />
           Vencedor único (100% do pote) · empate desempata por quem salvou primeiro
         </span>
-        <span className={state.me.guessesSavedAt && !dirty ? "text-secreto" : "text-faint"}>
-          {dirty
-            ? "Alterações não salvas"
+        <span className={state.me.guessesSavedAt && !dirty && !saving ? "text-secreto" : "text-faint"}>
+          {saving || dirty
+            ? "Salvando automaticamente..."
             : state.me.guessesSavedAt
-              ? `Salvo em ${new Date(state.me.guessesSavedAt).toLocaleString("pt-BR")}`
-              : "Preencha todos os pares para salvar"}
+              ? `Salvo automaticamente em ${new Date(state.me.guessesSavedAt).toLocaleString("pt-BR")}`
+              : "Salva automaticamente conforme você conecta os pares"}
         </span>
       </div>
     </div>

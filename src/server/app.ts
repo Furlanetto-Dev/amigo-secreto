@@ -1353,13 +1353,23 @@ export function createApp(deps: {
     }
 
     const now = new Date();
-    const unchanged = areGuessesEqual(entry.guesses, checked.normalized);
-    const nextSavedAt = unchanged && entry.guessesSavedAt ? entry.guessesSavedAt : now;
+    const hasAnyGuess = Object.keys(checked.normalized).length > 0;
+    const nextGuesses = hasAnyGuess ? checked.normalized : null;
+    const unchanged =
+      nextGuesses === null
+        ? entry.guesses === null
+        : areGuessesEqual(entry.guesses, nextGuesses);
+    const nextSavedAt =
+      nextGuesses === null
+        ? null
+        : unchanged && entry.guessesSavedAt
+          ? entry.guessesSavedAt
+          : now;
 
     await db
       .update(pitacoEntries)
       .set({
-        guesses: checked.normalized,
+        guesses: nextGuesses,
         guessesSavedAt: nextSavedAt,
         updatedAt: now,
       })
@@ -1367,7 +1377,7 @@ export function createApp(deps: {
 
     return c.json({
       ok: true,
-      guessesSavedAt: nextSavedAt.toISOString(),
+      guessesSavedAt: nextSavedAt?.toISOString() ?? null,
     });
   });
 
