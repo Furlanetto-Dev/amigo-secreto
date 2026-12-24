@@ -284,9 +284,13 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     return () => ro.disconnect();
   }, [state?.me.hasPaid, visibleGivers.length]);
 
-  // Anima o valor do pote subindo tipo contador de cassino quando passa de R$ 75
+  // Anima o valor do pote subindo tipo contador de cassino (> R$ 0 no staging, > R$ 75 em prod)
   const potCentsValue = state?.potCents ?? 0;
-  const isJackpotPot = potCentsValue > JACKPOT_THRESHOLD_CENTS;
+  const isStagingEnv =
+    window.location.hostname.startsWith("staging.") ||
+    (state !== null && state.entryFeeCents < 2500);
+  const jackpotThresholdCents = isStagingEnv ? 0 : JACKPOT_THRESHOLD_CENTS;
+  const isJackpotPot = potCentsValue > jackpotThresholdCents;
 
   useEffect(() => {
     if (!isJackpotPot) {
