@@ -1427,7 +1427,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                   <span
                     className={cn(
                       "mt-1 font-mono text-[38px] font-semibold tracking-tight sm:text-[48px]",
-                      isJackpotPot ? "hs-jackpot-pulse" : "text-secreto/22",
+                      isJackpotPot ? "text-secreto/40" : "text-secreto/22",
                     )}
                   >
                     <CasinoPotDisplay

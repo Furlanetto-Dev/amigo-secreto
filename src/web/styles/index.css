@@ -127,16 +127,6 @@
   }
 }
 
-@keyframes hs-jackpot-pulse {
-  0%,
-  100% {
-    opacity: 0.24;
-  }
-  50% {
-    opacity: 0.5;
-  }
-}
-
 @keyframes hs-casino-reel {
   0% {
     transform: translateY(var(--slot-from, -7.7em));
@@ -157,11 +147,6 @@
 
 .hs-slot-tick {
   animation: hs-slot-tick 110ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.hs-jackpot-pulse {
-  color: rgb(70 211 154);
-  animation: hs-jackpot-pulse 1.8s ease-in-out infinite;
 }
 
 .hs-casino-reel {
