@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import {
   ArrowRight,
@@ -104,6 +104,8 @@ export function PitacoTab({ me }: { me: MeResponse }) {
   const [syncingPayment, setSyncingPayment] = useState(false);
   const [showPaymentStep, setShowPaymentStep] = useState(false);
   const [copiedMyName, setCopiedMyName] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [inspectRankingUserId, setInspectRankingUserId] = useState<string | null>(null);
 
@@ -351,10 +353,25 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     return () => window.clearInterval(timer);
   }, [loadPitaco, showPaymentStep, state]);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   async function handleCopyMyName() {
     await navigator.clipboard.writeText(me.user.username);
     setCopiedMyName(true);
-    window.setTimeout(() => setCopiedMyName(false), 2500);
+    setToastMessage(`"${me.user.username}" copiado! Cole no campo Nome do LivePix.`);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setCopiedMyName(false);
+      setToastMessage(null);
+    }, 2600);
   }
 
   async function handleCheckPayment() {
@@ -561,8 +578,33 @@ export function PitacoTab({ me }: { me: MeResponse }) {
   // --- GATE DE ENTRADA (NÃO PAGO) ---
   if (!state.me.hasPaid) {
     const paidPlayers = players.filter((p) => paidUserSet.has(p.id));
+    const inlineCopyChip = (
+      <button
+        type="button"
+        onClick={() => void handleCopyMyName()}
+        title="Clique para copiar seu nome cadastrado"
+        className="mx-0.5 inline-flex items-center gap-1.5 rounded-md border border-line-hi bg-surface px-2 py-0.5 align-baseline font-mono text-[12px] font-semibold text-ink transition-colors hover:border-secreto/60 hover:bg-surface-hi active:translate-y-px"
+      >
+        <span>{me.user.username}</span>
+        {copiedMyName ? (
+          <Check className="h-3 w-3 text-secreto" />
+        ) : (
+          <Copy className="h-3 w-3 text-soft" />
+        )}
+      </button>
+    );
+
     return (
       <div className="space-y-4 animate-fade-in">
+        {toastMessage ? (
+          <div
+            role="status"
+            className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-lg border border-secreto/40 bg-panel px-4 py-2.5 text-[13px] font-medium text-ink shadow-float animate-fade-in"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-secreto" />
+            <span>{toastMessage}</span>
+          </div>
+        ) : null}
         {error ? (
           <div className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-[13px] text-danger">
             {error}
@@ -646,42 +688,17 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                     </button>
                   </div>
 
-                  {/* Passo 1: Copiar exatamente o nome cadastrado */}
-                  <div className="space-y-2 rounded-lg border border-line-hi bg-panel p-3.5">
-                    <p className="text-[13px] font-semibold text-ink">
-                      1. Copie exatamente o seu nome cadastrado
+                  {/* Instruções com box inline clicável estilo GitHub/Cloudflare + QR Code */}
+                  <div className="space-y-3 rounded-lg border border-line-hi bg-panel p-4">
+                    <p className="text-[13px] leading-relaxed text-soft">
+                      Clique para copiar seu nome {inlineCopyChip}, cole exatamente no campo{" "}
+                      <strong className="text-ink">Nome</strong> do LivePix e envie{" "}
+                      <strong className="text-secreto">{formatBrl(state.entryFeeCents)}</strong>{" "}
+                      para liberar seu acesso automaticamente.
                     </p>
-                    <p className="text-[12px] text-soft">
-                      Cole esse nome no campo <strong className="text-ink">Nome</strong> do LivePix
-                      para o sistema bater com a sua conta e liberar automaticamente.
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <div className="flex-1 rounded-md border border-line bg-surface px-3 py-2 font-mono text-[13px] font-semibold text-ink">
-                        {me.user.username}
-                      </div>
-                      <Button variant="primary" size="sm" onClick={() => void handleCopyMyName()}>
-                        {copiedMyName ? (
-                          <>
-                            <Check className="h-3.5 w-3.5" />
-                            Copiado!
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" />
-                            Copiar meu nome
-                          </>
-                        )}
-                      </Button>
-                    </div>
-                  </div>
 
-                  {/* Passo 2: QR Code + Link LivePix */}
-                  <div className="space-y-3 rounded-lg border border-line-hi bg-panel p-3.5">
-                    <p className="text-[13px] font-semibold text-ink">
-                      2. Envie {formatBrl(state.entryFeeCents)} pelo LivePix
-                    </p>
                     {state.livepixPageUrl ? (
-                      <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                      <div className="flex flex-col items-center gap-4 pt-1 sm:flex-row sm:items-start">
                         <div className="flex h-[156px] w-[156px] shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line-hi bg-ink p-2">
                           {qrDataUrl ? (
                             <img
@@ -695,13 +712,8 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                         </div>
                         <div className="flex-1 space-y-2.5 text-[12px] text-soft">
                           <p>
-                            Escaneie o QR Code com a câmera do celular ou abra o link abaixo, cole{" "}
-                            <strong className="text-ink">{me.user.username}</strong> no campo{" "}
-                            <strong className="text-ink">Nome</strong> e envie{" "}
-                            <strong className="text-secreto">
-                              {formatBrl(state.entryFeeCents)}
-                            </strong>
-                            .
+                            Escaneie o QR Code ao lado com a câmera do celular ou abra o LivePix
+                            pelo botão abaixo.
                           </p>
                           <a
                             href={state.livepixPageUrl}
@@ -721,9 +733,8 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                       <p className="text-[12px] text-soft">
                         Faça o Pix de{" "}
                         <strong className="text-ink">{formatBrl(state.entryFeeCents)}</strong> no
-                        LivePix do organizador colocando{" "}
-                        <strong className="text-ink">{me.user.username}</strong> no nome e avise
-                        para liberar no painel.
+                        LivePix do organizador usando {inlineCopyChip} no campo{" "}
+                        <strong className="text-ink">Nome</strong> e avise para liberar no painel.
                       </p>
                     )}
                   </div>

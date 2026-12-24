@@ -334,22 +334,30 @@ export function App() {
 
           <div className="flex items-center gap-2.5">
             {me.phase === "drawn" ? (
-              <button
-                type="button"
-                onClick={() => setTab("pitaco")}
-                title="Bolão do Pitaco · Ganhe dinheiro!"
-                className={`group relative inline-flex h-9 min-w-[138px] items-center justify-center gap-1.5 overflow-hidden rounded-full border px-3.5 text-[12px] font-semibold transition-all duration-150 ${
-                  activeTab === "pitaco"
-                    ? "border-secreto bg-secreto/18 text-secreto"
-                    : "border-secreto/40 bg-secreto/10 text-secreto hover:border-secreto hover:bg-secreto hover:text-on-accent"
-                }`}
-              >
-                <Trophy className="h-3.5 w-3.5 shrink-0" />
-                <span className="group-hover:hidden">Pitaco</span>
-                <span className="hidden whitespace-nowrap group-hover:inline">
+              <div className="group relative">
+                <button
+                  type="button"
+                  onClick={() => setTab("pitaco")}
+                  className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-3.5 text-[12px] font-semibold transition-all duration-150 ${
+                    activeTab === "pitaco"
+                      ? "border-secreto bg-secreto/18 text-secreto"
+                      : "border-secreto/40 bg-secreto/10 text-secreto hover:border-secreto hover:bg-secreto hover:text-on-accent"
+                  }`}
+                >
+                  <Trophy className="h-3.5 w-3.5 shrink-0" />
+                  <span>Pitaco</span>
+                </button>
+                <span
+                  role="tooltip"
+                  className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 -translate-y-1 whitespace-nowrap rounded-md border border-secreto/35 bg-panel px-2.5 py-1 font-mono text-[11px] font-medium text-secreto opacity-0 shadow-float transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100"
+                >
+                  <span
+                    className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-t border-l border-secreto/35 bg-panel"
+                    aria-hidden="true"
+                  />
                   Ganhe dinheiro!
                 </span>
-              </button>
+              </div>
             ) : null}
 
             <div className="flex items-center gap-2 rounded-full border border-line bg-panel py-1 pr-3 pl-1">
