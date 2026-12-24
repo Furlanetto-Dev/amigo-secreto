@@ -13,6 +13,7 @@ import {
   QrCode,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Trophy,
   Unlink,
@@ -26,18 +27,90 @@ import { Avatar, Badge, Button, cardClass, cn } from "@/web/components/ui";
 
 const ROW_H = 58;
 const ROW_GAP = 10;
-const JACKPOT_THRESHOLD_CENTS = 7500; // > R$ 75 ativa animação de cassino no prize pool
+const JACKPOT_THRESHOLD_CENTS = 7500; // > R$ 75 ativa animação de cassino no pote
+const STAGING_POT_STORAGE_KEY = "hype_pitaco_staging_pot_cents";
+const STAGING_POT_PRESETS_REAIS = [0, 50, 75, 100, 250, 500] as const;
 
-const CASINO_DROPS = [
-  { left: "16%", delay: "0s", dur: "3.1s", label: "+R$" },
-  { left: "32%", delay: "0.9s", dur: "3.7s", label: "R$" },
-  { left: "49%", delay: "0.4s", dur: "2.9s", label: "✦" },
-  { left: "66%", delay: "1.5s", dur: "3.5s", label: "+R$" },
-  { left: "82%", delay: "0.7s", dur: "3.3s", label: "R$" },
-  { left: "24%", delay: "2.1s", dur: "3.8s", label: "✦" },
-  { left: "58%", delay: "2.4s", dur: "3.2s", label: "R$" },
-  { left: "75%", delay: "1.9s", dur: "3.6s", label: "+R$" },
-] as const;
+function readStagingPotOverride(): number | null {
+  try {
+    const raw = window.sessionStorage.getItem(STAGING_POT_STORAGE_KEY);
+    if (raw === null) return null;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildDigitStrip(targetDigit: number, turns: number): number[] {
+  // Índice 0 (topo) é o dígito final; a faixa desliza de baixo para cima? Não:
+  // começa em translateY(-(len-1)*100%) e cai para translateY(0%), fazendo os dígitos caírem de cima para baixo!
+  const strip: number[] = [targetDigit];
+  for (let i = 1; i <= turns; i += 1) {
+    strip.push((targetDigit + i) % 10);
+  }
+  return strip;
+}
+
+function CasinoPotDisplay({
+  formatted,
+  animate,
+  runId,
+}: {
+  formatted: string;
+  animate: boolean;
+  runId: number;
+}) {
+  let digitOrder = 0;
+  return (
+    <span className="inline-flex items-baseline justify-center tabular-nums">
+      {Array.from(formatted).map((ch, idx) => {
+        if (!animate || ch < "0" || ch > "9") {
+          return (
+            <span key={`c-${idx}`} className="inline-block">
+              {ch === " " ? "\u00A0" : ch}
+            </span>
+          );
+        }
+        const order = digitOrder;
+        digitOrder += 1;
+        const targetDigit = Number(ch);
+        const turns = 7 + ((order * 3) % 5);
+        const strip = buildDigitStrip(targetDigit, turns);
+        const fromEm = -((strip.length - 1) * 1.1);
+
+        return (
+          <span
+            key={`d-${runId}-${idx}-${ch}`}
+            className="inline-block overflow-hidden align-bottom"
+            style={{ height: "1.1em", lineHeight: "1.1em" }}
+          >
+            <span
+              className="hs-casino-reel"
+              style={
+                {
+                  "--slot-from": `${fromEm.toFixed(2)}em`,
+                  "--slot-dur": `${820 + order * 170}ms`,
+                  "--slot-delay": `${order * 70}ms`,
+                } as CSSProperties
+              }
+            >
+              {strip.map((d, sIdx) => (
+                <span
+                  key={sIdx}
+                  className="block text-center"
+                  style={{ height: "1.1em", lineHeight: "1.1em" }}
+                >
+                  {d}
+                </span>
+              ))}
+            </span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
 
 function formatBrl(cents: number): string {
   const reais = cents / 100;
@@ -63,21 +136,28 @@ function randomFillGuesses(
   }
   const availableReceivers = participantIds.filter((id) => !assignedReceivers.has(id));
 
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    const pool = [...availableReceivers];
-    for (let i = pool.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [pool[i], pool[j]] = [pool[j]!, pool[i]!];
-    }
-    if (unassignedGivers.every((g, idx) => pool[idx] !== g)) {
-      unassignedGivers.forEach((g, idx) => {
-        next[g] = pool[idx] ?? null;
-      });
-      return next;
+  const editableTotal = Math.max(1, participantIds.length - 1);
+  const assignedEditable = editableTotal - unassignedGivers.length;
+  const shouldReshuffleAll =
+    unassignedGivers.length === 0 || assignedEditable / editableTotal > 0.9;
+
+  if (!shouldReshuffleAll) {
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      const pool = [...availableReceivers];
+      for (let i = pool.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j]!, pool[i]!];
+      }
+      if (unassignedGivers.every((g, idx) => pool[idx] !== g)) {
+        unassignedGivers.forEach((g, idx) => {
+          next[g] = pool[idx] ?? null;
+        });
+        return next;
+      }
     }
   }
 
-  // Fallback: refaz todos os editáveis mantendo apenas o próprio par
+  // Todos já preenchidos (ou fallback): re-sorteia todos os editáveis mantendo apenas o próprio par
   const editableGivers = participantIds.filter((id) => id !== ownId);
   const editableReceivers = participantIds.filter((id) => id !== ownTargetId);
   for (let attempt = 0; attempt < 160; attempt += 1) {
@@ -86,7 +166,11 @@ function randomFillGuesses(
       const j = Math.floor(Math.random() * (i + 1));
       [pool[i], pool[j]] = [pool[j]!, pool[i]!];
     }
-    if (editableGivers.every((g, idx) => pool[idx] !== g)) {
+    if (
+      editableGivers.every((g, idx) => pool[idx] !== g) &&
+      (editableGivers.length <= 2 ||
+        editableGivers.some((g, idx) => pool[idx] !== prev[g]))
+    ) {
       const fresh: Record<string, string | null> = { [ownId]: ownTargetId };
       editableGivers.forEach((g, idx) => {
         fresh[g] = pool[idx] ?? null;
@@ -113,7 +197,12 @@ export function PitacoTab({ me }: { me: MeResponse }) {
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [svgWidth, setSvgWidth] = useState(260);
-  const [displayPotCents, setDisplayPotCents] = useState(0);
+  const [stagingPotOverrideCents, setStagingPotOverrideCents] = useState<number | null>(() =>
+    readStagingPotOverride(),
+  );
+  const [showStagingPotBar, setShowStagingPotBar] = useState(false);
+  const [stagingPotInput, setStagingPotInput] = useState("");
+  const [reelRunId, setReelRunId] = useState(1);
   const [dragCord, setDragCord] = useState<{
     giverId: string;
     x: number;
@@ -284,45 +373,46 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     return () => ro.disconnect();
   }, [state?.me.hasPaid, visibleGivers.length]);
 
-  // Anima o valor do pote subindo tipo contador de cassino (> R$ 0 no staging, > R$ 75 em prod)
-  const potCentsValue = state?.potCents ?? 0;
+  // Ambiente de staging permite simular o valor do pote e ativa animação > R$ 0 (prod: > R$ 75)
   const isStagingEnv =
     window.location.hostname.startsWith("staging.") ||
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1" ||
     (state !== null && state.entryFeeCents < 2500);
+  const realPotCents = state?.potCents ?? 0;
+  const effectivePotCents =
+    isStagingEnv && stagingPotOverrideCents !== null ? stagingPotOverrideCents : realPotCents;
   const jackpotThresholdCents = isStagingEnv ? 0 : JACKPOT_THRESHOLD_CENTS;
-  const isJackpotPot = potCentsValue > jackpotThresholdCents;
+  const isJackpotPot = effectivePotCents > jackpotThresholdCents;
 
   useEffect(() => {
-    if (!isJackpotPot) {
-      setDisplayPotCents(potCentsValue);
-      return;
+    if (isJackpotPot) {
+      setReelRunId((n) => n + 1);
     }
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) {
-      setDisplayPotCents(potCentsValue);
-      return;
+  }, [effectivePotCents, isJackpotPot]);
+
+  function applyStagingPotReais(reais: number) {
+    const cents = Math.max(0, Math.round(reais * 100));
+    setStagingPotOverrideCents(cents);
+    setStagingPotInput(String(cents / 100));
+    setReelRunId((n) => n + 1);
+    try {
+      window.sessionStorage.setItem(STAGING_POT_STORAGE_KEY, String(cents));
+    } catch {
+      // ignora se sessionStorage indisponível
     }
+  }
 
-    const durationMs = 1100;
-    const startTime = performance.now();
-    const startVal = Math.max(0, Math.round(potCentsValue * 0.25));
-    let rafId = 0;
-
-    const tick = (now: number) => {
-      const progress = Math.min(1, (now - startTime) / durationMs);
-      const eased = 1 - (1 - progress) ** 3;
-      const current = Math.round(startVal + (potCentsValue - startVal) * eased);
-      // Mantém múltiplos de R$ 1 enquanto rola se o valor final for inteiro
-      const rounded = potCentsValue % 100 === 0 ? Math.round(current / 100) * 100 : current;
-      setDisplayPotCents(progress >= 1 ? potCentsValue : rounded);
-      if (progress < 1) {
-        rafId = window.requestAnimationFrame(tick);
-      }
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [isJackpotPot, potCentsValue]);
+  function clearStagingPotOverride() {
+    setStagingPotOverrideCents(null);
+    setStagingPotInput(String(realPotCents / 100));
+    setReelRunId((n) => n + 1);
+    try {
+      window.sessionStorage.removeItem(STAGING_POT_STORAGE_KEY);
+    } catch {
+      // ignora
+    }
+  }
 
   // Listeners globais enquanto o usuário clica e arrasta uma corda
   const isDragging = dragCord !== null;
@@ -772,8 +862,80 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                 <Trophy className="h-3 w-3" />
                 BOLÃO DO PITACO
               </Badge>
-              <Badge tone="neutral">Pote atual: {formatBrl(state.potCents)}</Badge>
+              <div className="flex items-center gap-2">
+                <Badge tone={isJackpotPot ? "warn" : "neutral"}>
+                  Pote atual: {formatBrl(effectivePotCents)}
+                </Badge>
+                {isStagingEnv ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStagingPotInput(String(effectivePotCents / 100));
+                      setShowStagingPotBar((v) => !v);
+                    }}
+                    className="inline-flex h-6 items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-2 font-mono text-[10px] font-medium text-warn transition-colors hover:bg-warn/20"
+                  >
+                    <SlidersHorizontal className="h-3 w-3" />
+                    Setar pote
+                  </button>
+                ) : null}
+              </div>
             </div>
+
+            {isStagingEnv && showStagingPotBar ? (
+              <div className="space-y-2 rounded-lg border border-warn/35 bg-warn/[0.06] p-3">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsed = Number(stagingPotInput.replace(",", "."));
+                    if (Number.isFinite(parsed) && parsed >= 0) {
+                      applyStagingPotReais(parsed);
+                    }
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <span className="font-mono text-[11px] text-warn">Staging · Pote (R$):</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={stagingPotInput}
+                    onChange={(e) => setStagingPotInput(e.target.value)}
+                    className="h-8 w-24 rounded-md border border-line-hi bg-canvas px-2.5 font-mono text-[12px] text-ink outline-none focus:border-warn"
+                    placeholder="100"
+                  />
+                  <Button type="submit" variant="secondary" size="sm">
+                    Aplicar
+                  </Button>
+                  {stagingPotOverrideCents !== null ? (
+                    <button
+                      type="button"
+                      onClick={clearStagingPotOverride}
+                      className="font-mono text-[11px] text-soft underline underline-offset-4 hover:text-ink"
+                    >
+                      Real ({formatBrl(realPotCents)})
+                    </button>
+                  ) : null}
+                </form>
+                <div className="flex flex-wrap gap-1.5">
+                  {STAGING_POT_PRESETS_REAIS.map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => applyStagingPotReais(val)}
+                      className={cn(
+                        "rounded border px-2 py-0.5 font-mono text-[10px] transition-colors",
+                        effectivePotCents === val * 100
+                          ? "border-warn bg-warn/20 text-warn"
+                          : "border-line-hi bg-surface text-soft hover:text-ink",
+                      )}
+                    >
+                      R$ {val}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <div className="space-y-1.5">
               <h1 className="type-heading text-ink">
@@ -969,10 +1131,10 @@ export function PitacoTab({ me }: { me: MeResponse }) {
             <span
               className={cn(
                 "font-mono text-[11px]",
-                isJackpotPot ? "font-semibold text-warn" : "text-secreto",
+                isJackpotPot ? "hs-jackpot-pill font-semibold" : "text-secreto",
               )}
             >
-              Pote {formatBrl(displayPotCents)}
+              Pote {formatBrl(effectivePotCents)}
             </span>
             <span className="font-mono text-[11px] text-faint">·</span>
             <span className="font-mono text-[11px] text-soft">
@@ -991,6 +1153,26 @@ export function PitacoTab({ me }: { me: MeResponse }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isStagingEnv ? (
+            <button
+              type="button"
+              onClick={() => {
+                setStagingPotInput(String(effectivePotCents / 100));
+                setShowStagingPotBar((v) => !v);
+              }}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-md border px-3 font-mono text-[11px] transition-colors",
+                showStagingPotBar || stagingPotOverrideCents !== null
+                  ? "border-warn/60 bg-warn/15 text-warn"
+                  : "border-warn/35 bg-warn/[0.06] text-warn hover:bg-warn/15",
+              )}
+              title="Simular valor do pote em staging"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Setar pote
+            </button>
+          ) : null}
+
           <Badge tone={isComplete ? "ok" : "neutral"}>
             {filledEditable}/{totalEditable} pares
           </Badge>
@@ -1043,6 +1225,63 @@ export function PitacoTab({ me }: { me: MeResponse }) {
           )}
         </div>
       </div>
+
+      {/* Barra de controle do pote (somente staging) */}
+      {isStagingEnv && showStagingPotBar ? (
+        <div
+          className={`${cardClass} flex flex-wrap items-center justify-between gap-3 border-warn/35 bg-warn/[0.05] px-5 py-3 animate-fade-in`}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const parsed = Number(stagingPotInput.replace(",", "."));
+              if (Number.isFinite(parsed) && parsed >= 0) {
+                applyStagingPotReais(parsed);
+              }
+            }}
+            className="flex flex-wrap items-center gap-2"
+          >
+            <span className="font-mono text-[11px] font-semibold text-warn">
+              STAGING · POTE (R$)
+            </span>
+            <input
+              type="number"
+              min={0}
+              step="1"
+              value={stagingPotInput}
+              onChange={(e) => setStagingPotInput(e.target.value)}
+              className="h-8 w-24 rounded-md border border-line-hi bg-canvas px-2.5 font-mono text-[12px] text-ink outline-none focus:border-warn"
+              placeholder="100"
+            />
+            <Button type="submit" variant="secondary" size="sm">
+              Aplicar
+            </Button>
+            {stagingPotOverrideCents !== null ? (
+              <Button type="button" variant="ghost" size="sm" onClick={clearStagingPotOverride}>
+                Usar real ({formatBrl(realPotCents)})
+              </Button>
+            ) : null}
+          </form>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {STAGING_POT_PRESETS_REAIS.map((val) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => applyStagingPotReais(val)}
+                className={cn(
+                  "rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors",
+                  effectivePotCents === val * 100
+                    ? "border-warn bg-warn/20 text-warn"
+                    : "border-line-hi bg-surface text-soft hover:text-ink",
+                )}
+              >
+                R$ {val}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Tabuleiro de Conexões (click OU click-and-drag) */}
       <div
@@ -1182,48 +1421,42 @@ export function PitacoTab({ me }: { me: MeResponse }) {
 
               {/* Center SVG Bezier Cord Layer + Prize Pool Watermark */}
               <div className="relative overflow-visible" style={{ height: boardHeight }}>
-                {/* Prize Pool Watermark no centro do tabuleiro (atrás das cordas) */}
+                {/* Pote no centro do tabuleiro (atrás das cordas) */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none sticky top-44 flex flex-col items-center justify-center overflow-hidden py-10 select-none"
+                  className="pointer-events-none sticky top-44 flex flex-col items-center justify-center py-10 select-none"
                 >
                   {isJackpotPot ? (
-                    <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                      {CASINO_DROPS.map((drop, i) => (
-                        <span
-                          key={i}
-                          className="hs-coin-fall absolute top-0 font-mono text-[11px] font-semibold text-warn/55"
-                          style={
-                            {
-                              left: drop.left,
-                              "--delay": drop.delay,
-                              "--dur": drop.dur,
-                            } as CSSProperties
-                          }
-                        >
-                          {drop.label}
-                        </span>
-                      ))}
-                    </div>
+                    <div
+                      className="hs-jackpot-aura pointer-events-none absolute h-28 w-52 rounded-full blur-2xl"
+                      style={{
+                        background:
+                          "radial-gradient(circle, rgb(245 183 79 / 0.24) 0%, rgb(70 211 154 / 0.14) 50%, transparent 75%)",
+                      }}
+                    />
                   ) : null}
 
                   <span
                     className={cn(
-                      "font-mono text-[10px] uppercase tracking-[0.22em]",
-                      isJackpotPot ? "text-warn/55" : "text-faint/55",
+                      "relative font-mono text-[10px] uppercase tracking-[0.22em]",
+                      isJackpotPot ? "text-warn/70" : "text-faint/55",
                     )}
                   >
-                    {isJackpotPot ? "JACKPOT · PRIZE POOL" : "PRIZE POOL"}
+                    {isJackpotPot ? "POTE ACUMULADO" : "POTE DO BOLÃO"}
                   </span>
                   <span
                     className={cn(
-                      "mt-1 font-mono text-[38px] font-semibold tracking-tight sm:text-[48px]",
-                      isJackpotPot ? "hs-jackpot-pulse" : "text-secreto/18",
+                      "relative mt-1 font-mono text-[38px] font-semibold tracking-tight sm:text-[48px]",
+                      isJackpotPot ? "hs-jackpot-pulse" : "text-secreto/22",
                     )}
                   >
-                    {formatBrl(displayPotCents)}
+                    <CasinoPotDisplay
+                      formatted={formatBrl(effectivePotCents)}
+                      animate={isJackpotPot}
+                      runId={reelRunId}
+                    />
                   </span>
-                  <span className="mt-0.5 font-mono text-[10px] text-faint/50">
+                  <span className="relative mt-0.5 font-mono text-[10px] text-faint/55">
                     {state.paidUserIds.length}/{players.length} no bolão
                   </span>
                 </div>

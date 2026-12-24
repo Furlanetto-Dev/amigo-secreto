@@ -130,29 +130,62 @@
 @keyframes hs-jackpot-pulse {
   0%,
   100% {
-    color: rgb(70 211 154 / 0.32);
-    text-shadow: 0 0 24px rgb(70 211 154 / 0.25);
+    color: rgb(70 211 154 / 0.42);
+    text-shadow: 0 0 22px rgb(70 211 154 / 0.28);
   }
-  50% {
-    color: rgb(245 183 79 / 0.48);
-    text-shadow: 0 0 34px rgb(245 183 79 / 0.38);
+  45% {
+    color: rgb(245 183 79 / 0.78);
+    text-shadow:
+      0 0 28px rgb(245 183 79 / 0.5),
+      0 0 54px rgb(245 183 79 / 0.22);
+  }
+  55% {
+    color: rgb(255 215 128 / 0.9);
+    text-shadow:
+      0 0 36px rgb(245 183 79 / 0.65),
+      0 0 64px rgb(70 211 154 / 0.25);
+  }
+  70% {
+    color: rgb(245 183 79 / 0.62);
+    text-shadow: 0 0 24px rgb(245 183 79 / 0.36);
   }
 }
 
-@keyframes hs-coin-fall {
+@keyframes hs-jackpot-aura {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes hs-casino-reel {
   0% {
-    opacity: 0;
-    transform: translateY(-28px) scale(0.85);
+    transform: translateY(var(--slot-from, -7.7em));
+    filter: blur(0.6px);
   }
-  15% {
-    opacity: 0.42;
-  }
-  80% {
-    opacity: 0.28;
+  82% {
+    filter: blur(0);
   }
   100% {
-    opacity: 0;
-    transform: translateY(220px) scale(1.02);
+    transform: translateY(0em);
+    filter: blur(0);
+  }
+}
+
+@keyframes hs-jackpot-pill {
+  0%,
+  100% {
+    color: rgb(70 211 154);
+    text-shadow: 0 0 10px rgb(70 211 154 / 0.35);
+  }
+  50% {
+    color: rgb(245 183 79);
+    text-shadow: 0 0 12px rgb(245 183 79 / 0.55);
   }
 }
 
@@ -165,18 +198,31 @@
 }
 
 .hs-jackpot-pulse {
-  animation: hs-jackpot-pulse 1.35s ease-in-out infinite;
+  color: rgb(245 183 79 / 0.68);
+  text-shadow: 0 0 26px rgb(245 183 79 / 0.34);
+  animation: hs-jackpot-pulse 1.6s ease-in-out infinite;
 }
 
-.hs-coin-fall {
-  animation: hs-coin-fall var(--dur, 3.6s) linear var(--delay, 0s) infinite;
+.hs-jackpot-aura {
+  animation: hs-jackpot-aura 1.6s ease-in-out infinite;
+}
+
+.hs-casino-reel {
+  display: inline-flex;
+  flex-direction: column;
+  will-change: transform;
+  animation: hs-casino-reel var(--slot-dur, 950ms) cubic-bezier(0.12, 0.94, 0.22, 1.03)
+    var(--slot-delay, 0ms) both;
+}
+
+.hs-jackpot-pill {
+  color: rgb(245 183 79);
+  animation: hs-jackpot-pill 1.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .hs-particle,
-  .hs-slot-tick,
-  .hs-jackpot-pulse,
-  .hs-coin-fall {
+  .hs-slot-tick {
     animation: none;
   }
 }
