@@ -8,7 +8,6 @@ import {
   Copy,
   Dices,
   ExternalLink,
-  FileSearch,
   Filter,
   Lock,
   QrCode,
@@ -99,6 +98,18 @@ export function PitacoTab({ me }: { me: MeResponse }) {
   const [hoveredTargetId, setHoveredTargetId] = useState<string | null>(null);
   const [hoveredGiverId, setHoveredGiverId] = useState<string | null>(null);
   const [onlyUnlinked, setOnlyUnlinked] = useState(false);
+
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [svgWidth, setSvgWidth] = useState(260);
+  const [dragCord, setDragCord] = useState<{
+    giverId: string;
+    x: number;
+    y: number;
+    moved: boolean;
+    hoverTargetId: string | null;
+  } | null>(null);
+  const dragStartRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const suppressClickRef = useRef(false);
 
   const [saving, setSaving] = useState(false);
   const [syncingPayment, setSyncingPayment] = useState(false);
@@ -222,26 +233,105 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     return idx * (ROW_H + ROW_GAP) + ROW_H / 2;
   }
 
-  function assignPair(giverId: string, receiverId: string | null) {
-    if (isLocked || giverId === meId || !myTargetId) return;
-    if (receiverId === giverId || receiverId === myTargetId) return;
+  const assignPair = useCallback(
+    (giverId: string, receiverId: string | null) => {
+      if (isLocked || giverId === meId || !myTargetId) return;
+      if (receiverId === giverId || receiverId === myTargetId) return;
 
-    setGuesses((prev) => {
-      const next = { ...prev };
-      if (receiverId) {
-        for (const [g, r] of Object.entries(next)) {
-          if (g !== meId && r === receiverId) {
-            next[g] = null;
+      setGuesses((prev) => {
+        const next = { ...prev };
+        if (receiverId) {
+          for (const [g, r] of Object.entries(next)) {
+            if (g !== meId && r === receiverId) {
+              next[g] = null;
+            }
           }
         }
-      }
-      next[giverId] = receiverId;
-      return next;
-    });
-    setDirty(true);
-    setNotice(null);
-    setError(null);
-  }
+        next[giverId] = receiverId;
+        return next;
+      });
+      setDirty(true);
+      setNotice(null);
+      setError(null);
+    },
+    [isLocked, meId, myTargetId],
+  );
+
+  // Mede a largura real do SVG central para a corda e a bolinha da ponta ficarem sem distorção
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 20) setSvgWidth(Math.round(w));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [state?.me.hasPaid, visibleGivers.length]);
+
+  // Listeners globais enquanto o usuário clica e arrasta uma corda
+  const isDragging = dragCord !== null;
+  useEffect(() => {
+    if (!isDragging) return;
+
+    function resolveTargetUnderPoint(clientX: number, clientY: number, giverId: string): string | null {
+      const el = document.elementFromPoint(clientX, clientY);
+      const targetBtn = el?.closest<HTMLElement>("[data-pitaco-target-id]");
+      const tid = targetBtn?.dataset.pitacoTargetId ?? null;
+      if (!tid || tid === giverId || tid === myTargetId) return null;
+      return tid;
+    }
+
+    function handlePointerMove(e: PointerEvent) {
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const start = dragStartRef.current;
+      const dist = start ? Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) : 99;
+      setDragCord((prev) => {
+        if (!prev) return null;
+        const moved = prev.moved || dist > 6;
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const hoverTargetId = moved
+          ? resolveTargetUnderPoint(e.clientX, e.clientY, prev.giverId)
+          : null;
+        return { ...prev, x, y, moved, hoverTargetId };
+      });
+    }
+
+    function handlePointerUp(e: PointerEvent) {
+      setDragCord((prev) => {
+        if (!prev) return null;
+        if (prev.moved) {
+          suppressClickRef.current = true;
+          window.setTimeout(() => {
+            suppressClickRef.current = false;
+          }, 0);
+          const dropTargetId = resolveTargetUnderPoint(e.clientX, e.clientY, prev.giverId);
+          if (dropTargetId) {
+            assignPair(prev.giverId, dropTargetId);
+            const nextUnlinked = players.find(
+              (p) => p.id !== meId && p.id !== prev.giverId && !guesses[p.id],
+            );
+            setSelectedGiverId(nextUnlinked?.id ?? null);
+          }
+        }
+        return null;
+      });
+      dragStartRef.current = null;
+    }
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, [assignPair, guesses, isDragging, meId, myTargetId, players]);
 
   function handleTargetClick(targetId: string) {
     if (isLocked || !selectedGiverId || selectedGiverId === meId) return;
@@ -299,7 +389,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
       const res = await api.savePitacoGuesses(payload);
       setDirty(false);
       setNotice(
-        `Caso arquivado sigilosamente às ${new Date(res.guessesSavedAt).toLocaleTimeString("pt-BR", {
+        `Pitaco salvo sigilosamente às ${new Date(res.guessesSavedAt).toLocaleTimeString("pt-BR", {
           hour: "2-digit",
           minute: "2-digit",
         })}. Você pode editar até o organizador travar o bolão.`,
@@ -342,7 +432,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
       try {
         const res = await api.syncPitacoPayment();
         if (res.paid) {
-          setNotice("Pix identificado pelo seu nome! Seu Quadro de Fios foi liberado.");
+          setNotice("Pix identificado pelo seu nome! Seu acesso ao Pitaco foi liberado.");
           setShowPaymentStep(false);
           await loadPitaco(false);
         }
@@ -381,7 +471,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     try {
       const res = await api.syncPitacoPayment();
       if (res.paid) {
-        setNotice("Pix confirmado pelo seu nome! Seu Quadro de Fios foi liberado.");
+        setNotice("Pix confirmado pelo seu nome! Seu acesso ao Pitaco foi liberado.");
         setShowPaymentStep(false);
         await loadPitaco(false);
       } else {
@@ -407,7 +497,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
   if (loading || !state) {
     return (
       <div className={`${cardClass} p-8 text-center text-[14px] text-soft`}>
-        Carregando dossiê do Pitaco...
+        Carregando Pitaco...
       </div>
     );
   }
@@ -625,21 +715,21 @@ export function PitacoTab({ me }: { me: MeResponse }) {
         >
           <div className="mx-auto max-w-xl space-y-5 rounded-xl border border-line-hi bg-panel/95 p-6 backdrop-blur-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Badge tone="warn">
-                <FileSearch className="h-3 w-3" />
-                DOSSIÊ SIGILOSO · BOLÃO DO PITACO
+              <Badge tone="ok">
+                <Trophy className="h-3 w-3" />
+                BOLÃO DO PITACO
               </Badge>
-              <Badge tone="ok">Pote atual: {formatBrl(state.potCents)}</Badge>
+              <Badge tone="neutral">Pote atual: {formatBrl(state.potCents)}</Badge>
             </div>
 
             <div className="space-y-1.5">
               <h1 className="type-heading text-ink">
-                Abra o <span className="type-accent font-normal text-[33px]">Quadro</span> de
-                Investigação
+                Acerte os <span className="type-accent font-normal text-[33px]">pares</span> e leve
+                o pote
               </h1>
               <p className="text-[14px] text-soft">
-                Ligue todos os participantes a quem você acha que cada um tirou. Quem acertar mais
-                pares leva <strong className="text-ink">100% do pote</strong>!
+                Ligue cada participante a quem você acha que ele tirou. Quem acertar mais pares
+                leva <strong className="text-ink">100% do pote</strong>!
               </p>
             </div>
 
@@ -788,8 +878,9 @@ export function PitacoTab({ me }: { me: MeResponse }) {
     );
   }
 
-  // --- QUADRO DE FIOS (PAGO E ATIVO) ---
-  const activeFocusGiver = hoveredGiverId ?? selectedGiverId;
+  // --- TABULEIRO DE CONEXÕES (PAGO E ATIVO) ---
+  const activeDragGiverId = dragCord?.moved ? dragCord.giverId : null;
+  const activeFocusGiver = activeDragGiverId ?? hoveredGiverId ?? selectedGiverId;
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -814,12 +905,12 @@ export function PitacoTab({ me }: { me: MeResponse }) {
         </div>
       ) : null}
 
-      {/* Case Header — Quadro de Fios */}
+      {/* Header do Pitaco */}
       <div className={`${cardClass} flex flex-wrap items-center justify-between gap-4 px-5 py-4`}>
         <div className="space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="type-label text-warn">
-              {isLocked ? "Caso Travado · Aguardando Revelação" : "Caso #2026 · Investigação"}
+            <span className="type-label text-secreto">
+              {isLocked ? "Pitaco Travado · Aguardando Revelação" : "Bolão do Pitaco"}
             </span>
             <span className="font-mono text-[11px] text-faint">·</span>
             <span className="font-mono text-[11px] text-secreto">
@@ -833,15 +924,17 @@ export function PitacoTab({ me }: { me: MeResponse }) {
           <h1 className="type-heading-sm text-ink">
             {isLocked
               ? "Palpites travados até o organizador revelar o placar"
-              : selectedGiverId
-                ? `Ligue ${playerMap.get(selectedGiverId)?.username ?? ""} a um alvo à direita`
-                : "Clique num suspeito à esquerda para esticar um fio"}
+              : activeDragGiverId
+                ? `Solte em quem ${playerMap.get(activeDragGiverId)?.username ?? ""} tirou`
+                : selectedGiverId
+                  ? `Ligue ${playerMap.get(selectedGiverId)?.username ?? ""} a quem ele tirou`
+                  : "Clique ou arraste da esquerda para a direita para conectar"}
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={isComplete ? "ok" : "neutral"}>
-            {filledEditable}/{totalEditable} fios ligados
+            {filledEditable}/{totalEditable} pares
           </Badge>
 
           {!isLocked && players.length > 8 ? (
@@ -864,11 +957,11 @@ export function PitacoTab({ me }: { me: MeResponse }) {
             <>
               <Button variant="ghost" size="sm" onClick={handleRandomFill}>
                 <Dices className="h-3.5 w-3.5" />
-                Chutar resto
+                Aleatório
               </Button>
               <Button variant="ghost" size="sm" onClick={handleClear}>
                 <RotateCcw className="h-3.5 w-3.5" />
-                Soltar fios
+                Limpar
               </Button>
               <Button
                 variant="primary"
@@ -878,10 +971,10 @@ export function PitacoTab({ me }: { me: MeResponse }) {
               >
                 <Check className="h-3.5 w-3.5" />
                 {saving
-                  ? "Arquivando..."
+                  ? "Salvando..."
                   : state.me.guessesSavedAt && !dirty
-                    ? "Arquivado"
-                    : "Arquivar caso"}
+                    ? "Salvo"
+                    : "Salvar pitaco"}
               </Button>
             </>
           ) : (
@@ -893,9 +986,9 @@ export function PitacoTab({ me }: { me: MeResponse }) {
         </div>
       </div>
 
-      {/* Dot-Grid Corkboard with Rounded Cards + SVG Bezier Wires */}
+      {/* Tabuleiro de Conexões (click OU click-and-drag) */}
       <div
-        className={`${cardClass} overflow-x-auto p-5`}
+        className={`${cardClass} overflow-x-auto p-5 ${dragCord?.moved ? "select-none" : ""}`}
         style={{
           backgroundImage: "radial-gradient(rgb(255 255 255 / 0.055) 1px, transparent 1px)",
           backgroundSize: "16px 16px",
@@ -903,20 +996,20 @@ export function PitacoTab({ me }: { me: MeResponse }) {
       >
         <div className="min-w-[600px]">
           <div className="mb-3 grid grid-cols-[220px_1fr_220px] items-center">
-            <span className="type-label text-soft">Suspeito (Quem tirou)</span>
+            <span className="type-label text-soft">Quem tirou</span>
             <span className="type-label text-center text-faint">
               {isLocked
-                ? "Seus palpites arquivados"
-                : "Conexões · palpites secretos · desempate por horário"}
+                ? "Seus palpites salvos"
+                : "Clique ou arraste e solte para conectar"}
             </span>
-            <span className="type-label text-right text-soft">Alvo (Quem foi tirado)</span>
+            <span className="type-label text-right text-soft">Quem foi tirado</span>
           </div>
 
           {visibleGivers.length === 0 ? (
             <div className="py-12 text-center text-[14px] text-soft">
-              Todos os fios já estão ligados! Desative o filtro{" "}
+              Todos os pares já estão ligados! Desative o filtro{" "}
               <strong className="text-ink">Só livres</strong> para revisar ou clique em{" "}
-              <strong className="text-ink">Arquivar caso</strong>.
+              <strong className="text-ink">Salvar pitaco</strong>.
             </div>
           ) : (
             <div
@@ -928,7 +1021,8 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                 {visibleGivers.map((p) => {
                   const isOwn = p.id === meId;
                   const linkedTo = guesses[p.id];
-                  const isSelected = !isLocked && selectedGiverId === p.id;
+                  const isSelected =
+                    !isLocked && (selectedGiverId === p.id || activeDragGiverId === p.id);
                   const color = personColor(p.id);
 
                   return (
@@ -936,7 +1030,25 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                       key={p.id}
                       type="button"
                       disabled={isOwn || isLocked}
-                      onClick={() => setSelectedGiverId(isSelected ? null : p.id)}
+                      onPointerDown={(e) => {
+                        if (isOwn || isLocked || e.button !== 0) return;
+                        if ((e.target as HTMLElement).closest("[data-unlink-btn]")) return;
+                        const idx = giverIdxMap.get(p.id);
+                        if (idx === undefined) return;
+                        e.preventDefault();
+                        dragStartRef.current = { clientX: e.clientX, clientY: e.clientY };
+                        setDragCord({
+                          giverId: p.id,
+                          x: 0,
+                          y: rowCenterY(idx),
+                          moved: false,
+                          hoverTargetId: null,
+                        });
+                      }}
+                      onClick={() => {
+                        if (suppressClickRef.current) return;
+                        setSelectedGiverId(selectedGiverId === p.id ? null : p.id);
+                      }}
                       onMouseEnter={() => setHoveredGiverId(p.id)}
                       onMouseLeave={() => setHoveredGiverId(null)}
                       style={{
@@ -944,14 +1056,14 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                         borderColor: isSelected ? color : undefined,
                       }}
                       className={cn(
-                        "group relative flex items-center justify-between gap-2 rounded-lg border px-3 text-left transition-all",
+                        "group relative flex touch-none items-center justify-between gap-2 rounded-lg border px-3 text-left transition-all select-none",
                         isOwn
                           ? "border-secreto/30 bg-secreto/[0.06] cursor-default"
                           : isSelected
-                            ? "bg-surface-hi"
+                            ? "bg-surface-hi cursor-grab active:cursor-grabbing"
                             : isLocked
                               ? "border-line bg-panel/90 cursor-default"
-                              : "border-line-hi bg-panel/90 hover:bg-surface",
+                              : "border-line-hi bg-panel/90 hover:bg-surface cursor-grab active:cursor-grabbing",
                       )}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -968,7 +1080,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                           <p className="truncate font-mono text-[10px] text-faint">
                             {linkedTo
                               ? `→ ${playerMap.get(linkedTo)?.username ?? "?"}`
-                              : "sem fio"}
+                              : "sem ligação"}
                           </p>
                         </div>
                       </div>
@@ -979,7 +1091,8 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                         <span
                           role="button"
                           tabIndex={0}
-                          title="Desconectar fio"
+                          data-unlink-btn="true"
+                          title="Desconectar"
                           onClick={(e) => {
                             e.stopPropagation();
                             assignPair(p.id, null);
@@ -1009,15 +1122,52 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                 })}
               </div>
 
-              {/* Center SVG Bezier Thread Layer */}
+              {/* Center SVG Bezier Cord Layer */}
               <svg
-                viewBox={`0 0 260 ${boardHeight}`}
-                preserveAspectRatio="none"
+                ref={svgRef}
+                viewBox={`0 0 ${svgWidth} ${boardHeight}`}
                 style={{ height: boardHeight }}
-                className="pointer-events-none block w-full overflow-visible"
+                className="pointer-events-none z-20 block w-full overflow-visible"
               >
-                {/* Live dashed hover preview wire */}
+                {/* Live click-and-hold dragging cord following the mouse */}
+                {!isLocked && dragCord?.moved && giverIdxMap.has(dragCord.giverId) ? (
+                  (() => {
+                    const y1 = rowCenterY(giverIdxMap.get(dragCord.giverId)!);
+                    const snappedIdx =
+                      dragCord.hoverTargetId && targetIdxMap.has(dragCord.hoverTargetId)
+                        ? targetIdxMap.get(dragCord.hoverTargetId)!
+                        : null;
+                    const endX = snappedIdx !== null ? svgWidth : dragCord.x;
+                    const endY = snappedIdx !== null ? rowCenterY(snappedIdx) : dragCord.y;
+                    const cOffset = Math.max(48, Math.abs(endX) * 0.42);
+                    const color = personColor(dragCord.giverId);
+
+                    return (
+                      <g>
+                        <path
+                          d={`M 0 ${y1} C ${cOffset} ${y1}, ${endX - cOffset} ${endY}, ${endX} ${endY}`}
+                          fill="none"
+                          stroke={color}
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          opacity="0.96"
+                        />
+                        <circle
+                          cx={endX}
+                          cy={endY}
+                          r={snappedIdx !== null ? 6 : 5}
+                          fill={color}
+                          stroke="#0b0b0d"
+                          strokeWidth="2"
+                        />
+                      </g>
+                    );
+                  })()
+                ) : null}
+
+                {/* Hover preview dashed wire when using click-to-select mode */}
                 {!isLocked &&
+                !dragCord?.moved &&
                 selectedGiverId &&
                 hoveredTargetId &&
                 hoveredTargetId !== selectedGiverId &&
@@ -1027,9 +1177,11 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                   (() => {
                     const y1 = rowCenterY(giverIdxMap.get(selectedGiverId)!);
                     const y2 = rowCenterY(targetIdxMap.get(hoveredTargetId)!);
+                    const c1 = svgWidth * 0.38;
+                    const c2 = svgWidth * 0.62;
                     return (
                       <path
-                        d={`M 0 ${y1} C 100 ${y1}, 160 ${y2}, 260 ${y2}`}
+                        d={`M 0 ${y1} C ${c1} ${y1}, ${c2} ${y2}, ${svgWidth} ${y2}`}
                         fill="none"
                         stroke={personColor(selectedGiverId)}
                         strokeWidth="2.2"
@@ -1044,8 +1196,11 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                 {visibleGivers.map((p) => {
                   const targetId = guesses[p.id];
                   if (!targetId || !targetIdxMap.has(targetId)) return null;
+                  if (dragCord?.moved && dragCord.giverId === p.id) return null;
                   const y1 = rowCenterY(giverIdxMap.get(p.id)!);
                   const y2 = rowCenterY(targetIdxMap.get(targetId)!);
+                  const c1 = svgWidth * 0.37;
+                  const c2 = svgWidth * 0.63;
                   const isOwn = p.id === meId;
                   const highlighted =
                     !activeFocusGiver ||
@@ -1056,7 +1211,7 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                   return (
                     <path
                       key={`${p.id}-${targetId}`}
-                      d={`M 0 ${y1} C 95 ${y1}, 165 ${y2}, 260 ${y2}`}
+                      d={`M 0 ${y1} C ${c1} ${y1}, ${c2} ${y2}, ${svgWidth} ${y2}`}
                       fill="none"
                       stroke={isOwn ? "#46d39a" : personColor(p.id)}
                       strokeWidth={activeFocusGiver === p.id ? 2.8 : 2}
@@ -1073,33 +1228,50 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                   const incomingGiverId = Object.entries(guesses).find(
                     ([, r]) => r === p.id,
                   )?.[0];
-                  const isInvalid =
-                    isLocked || !selectedGiverId || isLockedTarget || selectedGiverId === p.id;
+                  const activeSourceId = activeDragGiverId ?? selectedGiverId;
+                  const isDropHovered =
+                    Boolean(dragCord?.moved) && dragCord?.hoverTargetId === p.id;
+                  const canReceive =
+                    !isLocked &&
+                    !isLockedTarget &&
+                    Boolean(activeSourceId) &&
+                    activeSourceId !== p.id;
                   const isUsed = assignedReceivers.has(p.id);
-                  const pinColor = incomingGiverId
-                    ? incomingGiverId === meId
-                      ? "#46d39a"
-                      : personColor(incomingGiverId)
-                    : "#34343b";
+                  const pinColor = isDropHovered && activeDragGiverId
+                    ? personColor(activeDragGiverId)
+                    : incomingGiverId
+                      ? incomingGiverId === meId
+                        ? "#46d39a"
+                        : personColor(incomingGiverId)
+                      : "#34343b";
 
                   return (
                     <button
                       key={p.id}
                       type="button"
-                      disabled={isInvalid}
+                      data-pitaco-target-id={p.id}
+                      disabled={!canReceive && !dragCord?.moved}
                       onMouseEnter={() => setHoveredTargetId(p.id)}
                       onMouseLeave={() => setHoveredTargetId(null)}
                       onClick={() => handleTargetClick(p.id)}
-                      style={{ height: ROW_H }}
+                      style={{
+                        height: ROW_H,
+                        borderColor:
+                          isDropHovered && activeDragGiverId
+                            ? personColor(activeDragGiverId)
+                            : undefined,
+                      }}
                       className={cn(
                         "relative flex items-center justify-between gap-2 rounded-lg border px-3 text-left transition-all",
                         isLockedTarget
                           ? "border-secreto/30 bg-secreto/[0.06] cursor-default"
-                          : !isLocked && selectedGiverId && selectedGiverId !== p.id
-                            ? isUsed
-                              ? "border-line bg-panel/70 opacity-70 hover:opacity-100 hover:border-ink/50"
-                              : "border-line-hi bg-surface hover:border-ink hover:bg-surface-hi"
-                            : "border-line bg-panel/85 opacity-85",
+                          : isDropHovered
+                            ? "bg-surface-hi"
+                            : canReceive
+                              ? isUsed
+                                ? "border-line bg-panel/70 opacity-70 hover:opacity-100 hover:border-ink/50"
+                                : "border-line-hi bg-surface hover:border-ink hover:bg-surface-hi"
+                              : "border-line bg-panel/85 opacity-85",
                       )}
                     >
                       {/* Pin dot on left edge */}
@@ -1115,11 +1287,13 @@ export function PitacoTab({ me }: { me: MeResponse }) {
                             {p.username}
                           </p>
                           <p className="truncate font-mono text-[10px] text-faint">
-                            {incomingGiverId
-                              ? `de ${playerMap.get(incomingGiverId)?.username ?? "?"}`
-                              : !isLocked && selectedGiverId && selectedGiverId !== p.id
-                                ? "clicar p/ ligar"
-                                : "livre"}
+                            {isDropHovered
+                              ? "solte para conectar"
+                              : incomingGiverId
+                                ? `de ${playerMap.get(incomingGiverId)?.username ?? "?"}`
+                                : canReceive
+                                  ? "clicar ou soltar aqui"
+                                  : "livre"}
                           </p>
                         </div>
                       </div>
@@ -1148,8 +1322,8 @@ export function PitacoTab({ me }: { me: MeResponse }) {
           {dirty
             ? "Alterações não salvas"
             : state.me.guessesSavedAt
-              ? `Arquivado em ${new Date(state.me.guessesSavedAt).toLocaleString("pt-BR")}`
-              : "Preencha todos os fios para arquivar"}
+              ? `Salvo em ${new Date(state.me.guessesSavedAt).toLocaleString("pt-BR")}`
+              : "Preencha todos os pares para salvar"}
         </span>
       </div>
     </div>
