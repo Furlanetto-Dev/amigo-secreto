@@ -19,21 +19,47 @@ const WRAP_KEY_STORAGE_KEY = "hs_wrap_key_v1";
 
 export function saveSessionWrapKey(b64: string): void {
   try {
-    sessionStorage.setItem(WRAP_KEY_STORAGE_KEY, b64);
+    localStorage.setItem(WRAP_KEY_STORAGE_KEY, b64);
   } catch {
-    // sessionStorage indisponível
+    // localStorage indisponível
+  }
+  try {
+    sessionStorage.removeItem(WRAP_KEY_STORAGE_KEY);
+  } catch {
+    // ignora
   }
 }
 
 export function loadSessionWrapKey(): string | null {
   try {
-    return sessionStorage.getItem(WRAP_KEY_STORAGE_KEY);
+    const persisted = localStorage.getItem(WRAP_KEY_STORAGE_KEY);
+    if (persisted) return persisted;
   } catch {
-    return null;
+    // localStorage indisponível
   }
+  try {
+    const legacy = sessionStorage.getItem(WRAP_KEY_STORAGE_KEY);
+    if (legacy) {
+      try {
+        localStorage.setItem(WRAP_KEY_STORAGE_KEY, legacy);
+        sessionStorage.removeItem(WRAP_KEY_STORAGE_KEY);
+      } catch {
+        // ignora
+      }
+      return legacy;
+    }
+  } catch {
+    // sessionStorage indisponível
+  }
+  return null;
 }
 
 export function clearSessionWrapKey(): void {
+  try {
+    localStorage.removeItem(WRAP_KEY_STORAGE_KEY);
+  } catch {
+    // ignora
+  }
   try {
     sessionStorage.removeItem(WRAP_KEY_STORAGE_KEY);
   } catch {
@@ -127,6 +153,8 @@ export const api = {
       keyMode: KeyMode;
       phase: EventPhase;
       expiresAt: string;
+      publicKeyPem: string;
+      encryptedPrivateKey: EncryptedPrivateKeyBlob | null;
     }>(`/api/auth/reset-password/${encodeURIComponent(token)}`),
 
   completePasswordReset: (body: {

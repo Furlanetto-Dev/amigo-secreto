@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, Download, Gift, PackageCheck, Send, Users } from "lucide-react";
+import { CheckCircle2, Gift, PackageCheck, Send, Users } from "lucide-react";
 import type { GiftSentStatus, MeResponse } from "@/shared/types";
 import { CountdownBanner } from "@/web/components/CountdownBanner";
 import { Avatar, Badge, Button, cardClass, cn } from "@/web/components/ui";
@@ -27,14 +27,10 @@ function sentStatusLabel(status: GiftSentStatus): string | null {
 
 export function HomeOverview({
   me,
-  canDownloadBackup,
-  onDownloadBackup,
   onStatusUpdated,
   onGoToTab,
 }: {
   me: MeResponse;
-  canDownloadBackup: boolean;
-  onDownloadBackup: () => void;
   onStatusUpdated: () => void;
   onGoToTab: (tab: "target" | "shipping" | "chat" | "rules") => void;
 }) {
@@ -79,51 +75,20 @@ export function HomeOverview({
       )}
 
       {me.phase === "drawn" &&
-      !me.user.hasSubmittedProfile &&
-      me.user.draftEncryptedProfile ? (
+      ((!me.user.hasSubmittedProfile && me.user.draftEncryptedProfile) ||
+        me.user.needsProfileReencrypt) ? (
         <div
           className={`${cardClass} flex flex-wrap items-center justify-between gap-3 border-warn/40 bg-warn/10 px-5 py-4`}
         >
           <div className="space-y-0.5 text-[13px]">
-            <p className="font-semibold text-ink">
-              Seu endereço pré-salvo precisa de 1 confirmação para ser entregue
-            </p>
+            <p className="font-semibold text-ink">Confirme seu endereço</p>
             <p className="text-soft">
-              Como você abriu em uma nova sessão após o sorteio, confirme sua senha em{" "}
-              <strong className="text-ink">Meus dados</strong> (ou ao abrir{" "}
-              <strong className="text-ink">Quem eu tirei</strong>) para o navegador re-criptografar
-              seu rascunho para quem te tirou.
+              Abra <strong className="text-ink">Meus dados</strong> para confirmar o envio do seu
+              endereço para quem tirou você.
             </p>
           </div>
           <Button variant="primary" size="sm" onClick={() => onGoToTab("shipping")}>
-            Confirmar envio agora
-          </Button>
-        </div>
-      ) : me.phase === "drawn" && me.user.needsProfileReencrypt ? (
-        <div
-          className={`${cardClass} flex flex-wrap items-center justify-between gap-3 border-warn/40 bg-warn/10 px-5 py-4`}
-        >
-          <div className="space-y-0.5 text-[13px]">
-            <p className="font-semibold text-ink">
-              Sincronização de segurança pendente
-            </p>
-            <p className="text-soft">
-              {me.user.draftEncryptedProfile ? (
-                <>
-                  Confirme sua senha uma vez em{" "}
-                  <strong className="text-ink">Meus dados</strong> para sincronizar sua
-                  criptografia de entrega (leva 2 segundos, sem precisar preencher nada de novo).
-                </>
-              ) : (
-                <>
-                  Abra <strong className="text-ink">Meus dados</strong> e salve seu endereço
-                  novamente para sincronizar sua criptografia de entrega.
-                </>
-              )}
-            </p>
-          </div>
-          <Button variant="primary" size="sm" onClick={() => onGoToTab("shipping")}>
-            Sincronizar agora
+            Abrir Meus dados
           </Button>
         </div>
       ) : null}
@@ -133,10 +98,10 @@ export function HomeOverview({
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1.5">
               <Badge tone="warn">Fase 1 · Aguardando sorteio</Badge>
-              <h1 className="type-heading text-ink">Sua chave está pronta</h1>
+              <h1 className="type-heading text-ink">Você já está no sorteio</h1>
               <p className="max-w-xl text-[14px] text-soft">
                 Deixe esta página aberta na hora do sorteio para acompanhar a revelação ao vivo.
-                Você já pode pré-cadastrar seu endereço criptografado agora para economizar tempo.
+                Você já pode preencher seu endereço agora para adiantar.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -147,20 +112,9 @@ export function HomeOverview({
               >
                 {me.user.draftEncryptedProfile
                   ? "Editar meu endereço"
-                  : "Pré-cadastrar endereço"}
+                  : "Preencher meu endereço"}
               </Button>
-              {canDownloadBackup ? (
-                <Button variant="ghost" size="sm" onClick={onDownloadBackup}>
-                  <Download className="h-3.5 w-3.5" />
-                  Backup .pem
-                </Button>
-              ) : null}
             </div>
-          </div>
-
-          <div className="rounded-lg border border-line bg-surface/60 px-4 py-3 font-mono text-[12px] text-soft">
-            Sua chave pública{me.user.keyMode === "byok" ? " (própria)" : ""}:{" "}
-            <span className="text-ink">{me.user.publicKeyFingerprint}</span>
           </div>
         </div>
       ) : (
@@ -180,11 +134,9 @@ export function HomeOverview({
             <div className="flex flex-wrap gap-2">
               {!me.user.hasSubmittedProfile || me.user.needsProfileReencrypt ? (
                 <Button variant="primary" size="sm" onClick={() => onGoToTab("shipping")}>
-                  {me.user.needsProfileReencrypt
-                    ? "Sincronizar meus dados"
-                    : me.user.draftEncryptedProfile
-                      ? "Confirmar meu rascunho"
-                      : "Preencher meu endereço"}
+                  {me.user.needsProfileReencrypt || me.user.draftEncryptedProfile
+                    ? "Confirmar meu endereço"
+                    : "Preencher meu endereço"}
                 </Button>
               ) : null}
               <Button variant="secondary" size="sm" onClick={() => onGoToTab("target")}>

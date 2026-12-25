@@ -1,8 +1,7 @@
 import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
-import { Check, Copy, KeyRound, LockOpen, RotateCcw, Sparkles, Terminal, Upload } from "lucide-react";
+import { Check, Copy, KeyRound, MapPin, RotateCcw, Sparkles, Upload } from "lucide-react";
 import { PERSON_COLORS, personColor } from "@/shared/colors";
 import {
-  buildOfflineDecryptSnippet,
   decryptEnvelope,
   deriveClientSecrets,
   exportKeyWrapKeyBase64,
@@ -83,9 +82,7 @@ export function TargetView({
   const [unlocking, setUnlocking] = useState(false);
 
   const [byokPrivateKey, setByokPrivateKey] = useState("");
-  const [showOffline, setShowOffline] = useState(false);
   const [copiedAddr, setCopiedAddr] = useState(false);
-  const [copiedSnippet, setCopiedSnippet] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -179,7 +176,7 @@ export function TargetView({
         }
       } catch {
         if (!cancelled) {
-          setDecryptError("Não foi possível destrancar automaticamente. Digite sua senha abaixo.");
+          setDecryptError("Digite sua senha abaixo para carregar o endereço.");
         }
       }
     }
@@ -210,7 +207,7 @@ export function TargetView({
       setUnlockPassword("");
       onKeyUnlocked?.();
     } catch {
-      setDecryptError("Senha incorreta para destrancar sua chave privada.");
+      setDecryptError("Senha incorreta.");
     } finally {
       setUnlocking(false);
     }
@@ -229,9 +226,7 @@ export function TargetView({
       setDecrypted(data);
       setByokPrivateKey("");
     } catch {
-      setDecryptError(
-        "Não foi possível descriptografar. Verifique se a chave privada PEM corresponde à chave pública cadastrada.",
-      );
+      setDecryptError("Não foi possível abrir o endereço com essa chave.");
     } finally {
       setUnlocking(false);
     }
@@ -384,33 +379,19 @@ export function TargetView({
 
       {!target.encryptedProfile ? (
         <div className={`${cardClass} p-6 text-[14px] text-soft`}>
-          Quem você tirou ainda não confirmou os dados de envio. Assim que confirmar, o endereço
-          criptografado aparecerá aqui para você abrir.
+          Quem você tirou ainda não enviou o endereço. Assim que enviar, ele aparece aqui.
         </div>
       ) : keyMismatch ? (
-        <div className={`${cardClass} space-y-2.5 border-warn/40 bg-warn/10 p-6 text-[14px] text-soft`}>
-          <p className="font-semibold text-ink">
-            Aguardando sincronização automática do endereço
-          </p>
-          <p>
-            Como sua senha foi redefinida recentemente, a cópia anterior do endereço ainda está
-            vinculada à sua chave antiga.
-          </p>
-          <p>
-            Você <strong className="text-ink">não precisa pedir nem avisar ninguém</strong>: o
-            endereço será sincronizado automaticamente para a sua chave nova assim que quem você
-            tirou acessar o site novamente.
-          </p>
-          <p className="text-[12px] text-faint">
-            Dica: evite mandar prints desta aba para não revelar quem você tirou.
-          </p>
+        <div className={`${cardClass} space-y-1.5 border-warn/40 bg-warn/10 p-6 text-[14px] text-soft`}>
+          <p className="font-semibold text-ink">Endereço ainda não disponível</p>
+          <p>Se o endereço não aparecer em breve, fale com o organizador.</p>
         </div>
       ) : decrypted ? (
         <div className={`${cardClass} space-y-5 p-6`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <LockOpen className="h-4 w-4 text-ok" />
-              <span className="type-label text-ok">Descriptografado localmente</span>
+              <MapPin className="h-4 w-4 text-ok" />
+              <span className="type-label text-ok">Dados de entrega</span>
             </div>
             <Button variant="secondary" size="sm" onClick={() => void copyFullAddress()}>
               {copiedAddr ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
@@ -471,14 +452,12 @@ export function TargetView({
         <form onSubmit={handleUnlockWithPassword} className={`${cardClass} space-y-4 p-6`}>
           <div className="flex items-center gap-2 text-ink">
             <KeyRound className="h-4 w-4 text-soft" />
-            <h3 className="type-heading-sm">Destrancar chave privada</h3>
+            <h3 className="type-heading-sm">Ver endereço de entrega</h3>
           </div>
           <p className="text-[14px] text-soft">
-            Digite sua senha de login para destrancar sua chave privada localmente no navegador e
-            ler os dados de entrega de quem você tirou. Nenhum dado é enviado ao servidor nessa
-            etapa.
+            Digite sua senha uma vez para carregar o endereço neste navegador.
           </p>
-          <Field label="Sua senha de login" error={decryptError ?? undefined}>
+          <Field label="Sua senha" error={decryptError ?? undefined}>
             <input
               type="password"
               value={unlockPassword}
@@ -489,40 +468,24 @@ export function TargetView({
             />
           </Field>
           <Button type="submit" variant="primary" disabled={unlocking || !unlockPassword}>
-            {unlocking ? "Descriptografando..." : "Abrir endereço"}
+            {unlocking ? "Abrindo..." : "Ver endereço"}
           </Button>
         </form>
       ) : (
         <div className={`${cardClass} space-y-5 p-6`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-ink">
-              <KeyRound className="h-4 w-4 text-soft" />
-              <h3 className="type-heading-sm">Descriptografar com sua chave privada</h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowOffline((v) => !v)}
-              className="inline-flex items-center gap-1.5 font-mono text-[11px] text-soft underline underline-offset-4 hover:text-ink"
-            >
-              <Terminal className="h-3.5 w-3.5" />
-              {showOffline ? "Esconder modo terminal" : "Abrir offline no terminal"}
-            </button>
+          <div className="flex items-center gap-2 text-ink">
+            <KeyRound className="h-4 w-4 text-soft" />
+            <h3 className="type-heading-sm">Abrir endereço</h3>
           </div>
-
-          <p className="text-[14px] text-soft">
-            Como você cadastrou sua própria chave pública (fingerprint{" "}
-            <span className="font-mono text-ink">{me.user.publicKeyFingerprint}</span>), cole ou
-            carregue sua chave privada PKCS#8 abaixo. Tudo roda 100% na memória do navegador.
-          </p>
 
           <form onSubmit={handleByokDecrypt} className="space-y-4">
             <Field
-              label="Chave privada PEM (-----BEGIN PRIVATE KEY-----)"
+              label="Sua chave privada"
               error={decryptError ?? undefined}
               right={
                 <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-soft hover:text-ink">
                   <Upload className="h-3 w-3" />
-                  Carregar .pem
+                  Carregar arquivo
                   <input
                     type="file"
                     accept=".pem,.key,.txt"
@@ -542,35 +505,9 @@ export function TargetView({
               />
             </Field>
             <Button type="submit" variant="primary" disabled={unlocking || !byokPrivateKey.trim()}>
-              {unlocking ? "Descriptografando..." : "Descriptografar localmente"}
+              {unlocking ? "Abrindo..." : "Ver endereço"}
             </Button>
           </form>
-
-          {showOffline ? (
-            <div className="space-y-2 rounded-lg border border-line bg-canvas p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="type-label text-soft">Comando offline (Node / Bun)</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={async () => {
-                    if (!target.encryptedProfile) return;
-                    await navigator.clipboard.writeText(
-                      buildOfflineDecryptSnippet(target.encryptedProfile),
-                    );
-                    setCopiedSnippet(true);
-                    setTimeout(() => setCopiedSnippet(false), 2000);
-                  }}
-                >
-                  {copiedSnippet ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedSnippet ? "Copiado" : "Copiar comando"}
-                </Button>
-              </div>
-              <pre className="max-h-56 overflow-auto font-mono text-[11px] text-soft">
-                {buildOfflineDecryptSnippet(target.encryptedProfile)}
-              </pre>
-            </div>
-          ) : null}
         </div>
       )}
     </div>

@@ -1,7 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { ShieldCheck, X } from "lucide-react";
 import { personColor, personInitials } from "@/shared/colors";
-import type { BuildMeta } from "@/shared/types";
 
 export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
@@ -197,71 +195,5 @@ export function Badge({
     >
       {children}
     </span>
-  );
-}
-
-export function AuditModal({
-  open,
-  onClose,
-  buildMeta,
-}: {
-  open: boolean;
-  onClose: () => void;
-  buildMeta: BuildMeta;
-}) {
-  if (!open) return null;
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div className="w-full max-w-lg rounded-2xl border border-line-hi bg-panel p-6 shadow-float animate-pop">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-5 w-5 text-ok" />
-            <h2 className="type-heading-sm text-ink">Criptografia e auditoria</h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="rounded-md p-1.5 text-soft hover:bg-surface hover:text-ink"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="mt-4 space-y-3 text-[14px] text-soft">
-          <p>
-            Seus dados de entrega e tamanhos são criptografados no seu navegador antes de ir para o
-            servidor usando <span className="font-mono text-ink">RSA-OAEP-256 + AES-256-GCM</span>{" "}
-            com a chave pública anônima de quem tirou você.
-          </p>
-          <ul className="list-disc space-y-1.5 pl-5">
-            <li>
-              <strong className="text-ink">Servidor e banco:</strong> armazenam apenas texto
-              cifrado; não existe chave privada aberta no servidor.
-            </li>
-            <li>
-              <strong className="text-ink">Derivação dupla da senha:</strong> no modo automático, a
-              chave que destranca sua chave privada nunca sai do navegador.
-            </li>
-            <li>
-              <strong className="text-ink">Modo chave própria (BYOK):</strong> envia somente sua
-              chave pública PEM; a descriptografia acontece localmente ou offline no terminal.
-            </li>
-          </ul>
-          <div className="rounded-lg border border-line bg-surface p-3 font-mono text-[12px] text-soft">
-            <div>
-              commit: <span className="text-ink">{buildMeta.commit ?? "local-dev"}</span>
-            </div>
-            <div>
-              build: <span className="text-ink">{buildMeta.builtAt ?? "desenvolvimento"}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }

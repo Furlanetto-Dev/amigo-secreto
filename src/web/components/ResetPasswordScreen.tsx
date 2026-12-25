@@ -1,22 +1,16 @@
 import { type FormEvent, useEffect, useState } from "react";
-import {
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
-  KeyRound,
-  Lock,
-  MessageSquare,
-  ShieldCheck,
-} from "lucide-react";
+import { AlertTriangle, KeyRound, Lock } from "lucide-react";
 import {
   deriveClientSecrets,
   exportKeyWrapKeyBase64,
   generateRsaKeyPair,
+  importKeyWrapKeyBase64,
   randomSaltHex,
+  unwrapPrivateKeyPem,
   wrapPrivateKeyPem,
 } from "@/shared/crypto";
-import type { EventPhase } from "@/shared/types";
-import { api, ApiError, saveSessionWrapKey } from "@/web/lib/api";
+import type { EncryptedPrivateKeyBlob } from "@/shared/types";
+import { api, ApiError, loadSessionWrapKey, saveSessionWrapKey } from "@/web/lib/api";
 import { Badge, Button, cardClass, Field, inputClass, Logo } from "@/web/components/ui";
 
 export function ResetPasswordScreen({
@@ -30,15 +24,16 @@ export function ResetPasswordScreen({
 }) {
   const [checking, setChecking] = useState(true);
   const [username, setUsername] = useState<string | null>(null);
-  const [phase, setPhase] = useState<EventPhase>("open");
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [existingPublicKeyPem, setExistingPublicKeyPem] = useState<string | null>(null);
+  const [existingEncryptedPrivateKey, setExistingEncryptedPrivateKey] =
+    useState<EncryptedPrivateKeyBlob | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [completed, setCompleted] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,8 +44,9 @@ export function ResetPasswordScreen({
         const info = await api.getPasswordResetInfo(token);
         if (!cancelled) {
           setUsername(info.username);
-          setPhase(info.phase);
           setExpiresAt(info.expiresAt);
+          setExistingPublicKeyPem(info.publicKeyPem);
+          setExistingEncryptedPrivateKey(info.encryptedPrivateKey);
         }
       } catch (err) {
         if (!cancelled) {
@@ -92,10 +88,31 @@ export function ResetPasswordScreen({
         authSalt,
         keyWrapSalt,
       );
-      const { publicKeyPem, privateKeyPem } = await generateRsaKeyPair();
+
+      let publicKeyPem: string;
+      let privateKeyPem: string;
+
+      // Reaproveita a chave salva localmente se o reset acontecer no mesmo navegador
+      const localWrapB64 = loadSessionWrapKey();
+      if (localWrapB64 && existingPublicKeyPem && existingEncryptedPrivateKey) {
+        try {
+          const oldWrapKey = await importKeyWrapKeyBase64(localWrapB64);
+          privateKeyPem = await unwrapPrivateKeyPem(existingEncryptedPrivateKey, oldWrapKey);
+          publicKeyPem = existingPublicKeyPem;
+        } catch {
+          const fresh = await generateRsaKeyPair();
+          publicKeyPem = fresh.publicKeyPem;
+          privateKeyPem = fresh.privateKeyPem;
+        }
+      } else {
+        const fresh = await generateRsaKeyPair();
+        publicKeyPem = fresh.publicKeyPem;
+        privateKeyPem = fresh.privateKeyPem;
+      }
+
       const encryptedPrivateKey = await wrapPrivateKeyPem(privateKeyPem, keyWrapKey);
 
-      const res = await api.completePasswordReset({
+      await api.completePasswordReset({
         token,
         authVerifier,
         authSalt,
@@ -107,8 +124,7 @@ export function ResetPasswordScreen({
 
       const wrapB64 = await exportKeyWrapKeyBase64(keyWrapKey);
       saveSessionWrapKey(wrapB64);
-      setPhase(res.phase);
-      setCompleted(true);
+      onDone();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Não foi possível redefinir a senha agora.",
@@ -120,7 +136,7 @@ export function ResetPasswordScreen({
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center px-5 py-10">
-      <div className="w-full max-w-[480px] space-y-6 animate-fade-in">
+      <div className="w-full max-w-[440px] space-y-6 animate-fade-in">
         <div className="flex items-center justify-between">
           <Logo size="md" />
           <Badge tone="neutral">
@@ -131,7 +147,7 @@ export function ResetPasswordScreen({
 
         {checking ? (
           <div className={`${cardClass} p-8 text-center text-[14px] text-soft`}>
-            Verificando link de redefinição...
+            Verificando link...
           </div>
         ) : loadError ? (
           <div className={`${cardClass} space-y-4 p-6`}>
@@ -146,53 +162,6 @@ export function ResetPasswordScreen({
               Ir para o início
             </Button>
           </div>
-        ) : completed ? (
-          <div className={`${cardClass} space-y-5 p-6 animate-fade-in`}>
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-ok" />
-              <div className="space-y-1">
-                <h1 className="type-heading-sm text-ink">Senha atualizada com sucesso!</h1>
-                <p className="text-[14px] text-soft">
-                  Sua conta <strong className="text-ink">{username}</strong> recebeu uma nova senha
-                  e uma nova chave de criptografia. Seu sorteio e o chat anônimo continuam intactos.
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3 rounded-xl border border-warn/35 bg-warn/10 p-4 text-[13px] text-soft">
-              <p className="flex items-center gap-2 font-semibold text-ink">
-                <MessageSquare className="h-4 w-4 text-warn" />
-                O que você precisa fazer agora:
-              </p>
-              <ol className="list-decimal space-y-2 pl-5">
-                {phase === "drawn" ? (
-                  <li>
-                    <strong className="text-ink">
-                      Se o endereço de quem você tirou acusar chave antiga:
-                    </strong>{" "}
-                    você <strong className="text-ink">não precisa pedir nem avisar ninguém</strong>.
-                    O endereço será sincronizado automaticamente para a sua chave nova assim que
-                    quem você tirou acessar o site novamente.
-                  </li>
-                ) : null}
-                <li>
-                  <strong className="text-ink">Confira seus próprios dados:</strong> entre na aba{" "}
-                  <strong className="text-ink">Meus dados</strong> e preencha ou salve seu endereço
-                  (qualquer rascunho salvo com a senha antiga não pode mais ser recuperado).
-                </li>
-                <li>
-                  <strong className="text-ink">Guarde bem sua nova senha:</strong> você já está
-                  logado nesta sessão e também pode baixar o backup <span className="font-mono">.pem</span>{" "}
-                  no topo do site.
-                </li>
-              </ol>
-            </div>
-
-            <Button variant="primary" size="lg" onClick={onDone} className="w-full">
-              Entrar no Amigo Secreto
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </div>
         ) : (
           <form onSubmit={handleSubmit} className={`${cardClass} space-y-5 p-6`}>
             <div className="space-y-1.5">
@@ -200,16 +169,12 @@ export function ResetPasswordScreen({
                 Nova senha para <span className="text-secreto">{username}</span>
               </h1>
               <p className="text-[14px] text-soft">
-                Defina sua nova senha abaixo. Seu navegador vai gerar um novo par de chaves RSA
-                localmente, mantendo seu sorteio e seu chat anônimo preservados.
+                Escolha uma nova senha para voltar à sua conta.
               </p>
             </div>
 
             <div className="space-y-4">
-              <Field
-                label="Nova senha"
-                hint="Guarde bem essa senha: ela destranca sua chave privada no navegador."
-              >
+              <Field label="Nova senha">
                 <input
                   type="password"
                   value={password}
@@ -248,24 +213,18 @@ export function ResetPasswordScreen({
               className="w-full"
             >
               <Lock className="h-4 w-4" />
-              {busy ? "Gerando nova chave e salvando..." : "Salvar nova senha"}
+              {busy ? "Salvando..." : "Salvar nova senha"}
             </Button>
 
-            <div className="flex items-center justify-between gap-2 text-[11px] text-faint">
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-ok" />
-                Chave gerada 100% no seu navegador
-              </span>
-              {expiresAt ? (
-                <span className="font-mono">
-                  Link válido até{" "}
-                  {new Date(expiresAt).toLocaleTimeString("pt-BR", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </span>
-              ) : null}
-            </div>
+            {expiresAt ? (
+              <p className="text-right font-mono text-[11px] text-faint">
+                Link válido até{" "}
+                {new Date(expiresAt).toLocaleTimeString("pt-BR", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </p>
+            ) : null}
           </form>
         )}
       </div>

@@ -564,6 +564,8 @@ export function createApp(deps: {
         expiresAt: passwordResetTokens.expiresAt,
         username: users.username,
         keyMode: users.keyMode,
+        publicKeyPem: users.publicKeyPem,
+        encryptedPrivateKey: users.encryptedPrivateKey,
       })
       .from(passwordResetTokens)
       .innerJoin(users, eq(users.id, passwordResetTokens.userId))
@@ -592,6 +594,8 @@ export function createApp(deps: {
       keyMode: row.keyMode,
       phase: state.phase,
       expiresAt: row.expiresAt.toISOString(),
+      publicKeyPem: row.publicKeyPem,
+      encryptedPrivateKey: row.encryptedPrivateKey,
     });
   });
 
@@ -631,6 +635,7 @@ export function createApp(deps: {
           id: passwordResetTokens.id,
           userId: passwordResetTokens.userId,
           username: users.username,
+          publicKeyFingerprint: users.publicKeyFingerprint,
         })
         .from(passwordResetTokens)
         .innerJoin(users, eq(users.id, passwordResetTokens.userId))
@@ -650,6 +655,8 @@ export function createApp(deps: {
         .set({ usedAt: now })
         .where(eq(passwordResetTokens.id, tokenRow.id));
 
+      const sameKey = validatedKey.fingerprint === tokenRow.publicKeyFingerprint;
+
       await tx
         .update(users)
         .set({
@@ -660,8 +667,12 @@ export function createApp(deps: {
           publicKeyPem: validatedKey.normalizedPem,
           publicKeyFingerprint: validatedKey.fingerprint,
           encryptedPrivateKey: data.encryptedPrivateKey,
-          draftEncryptedProfile: null,
-          draftUpdatedAt: null,
+          ...(sameKey
+            ? {}
+            : {
+                draftEncryptedProfile: null,
+                draftUpdatedAt: null,
+              }),
         })
         .where(eq(users.id, tokenRow.userId));
 

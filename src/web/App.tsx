@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, LogOut, RefreshCw, ShieldCheck, Trophy } from "lucide-react";
+import { LogOut, RefreshCw, Trophy } from "lucide-react";
 import {
   decryptEnvelope,
   encryptForRecipient,
   importKeyWrapKeyBase64,
   unwrapPrivateKeyPem,
 } from "@/shared/crypto";
-import type { BuildMeta, EventPhase, MeResponse, ShippingProfilePayload } from "@/shared/types";
+import type { EventPhase, MeResponse, ShippingProfilePayload } from "@/shared/types";
 import { AdminPage } from "@/web/components/AdminPage";
 import { AnonymousChat } from "@/web/components/AnonymousChat";
 import { AuthScreen } from "@/web/components/AuthScreen";
@@ -18,13 +18,7 @@ import { ResetPasswordScreen } from "@/web/components/ResetPasswordScreen";
 import { RulesTab } from "@/web/components/RulesTab";
 import { ShippingForm } from "@/web/components/ShippingForm";
 import { TargetView } from "@/web/components/TargetView";
-import {
-  AuditModal,
-  Avatar,
-  Button,
-  Logo,
-  Segmented,
-} from "@/web/components/ui";
+import { Avatar, Button, Logo, Segmented } from "@/web/components/ui";
 import {
   api,
   ApiError,
@@ -68,8 +62,6 @@ export function App() {
   const [countdownAt, setCountdownAt] = useState<string | null>(null);
   const [revealAt, setRevealAt] = useState<string | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
-  const [buildMeta, setBuildMeta] = useState<BuildMeta>({ commit: null, builtAt: null });
-  const [auditOpen, setAuditOpen] = useState(false);
   const [tab, setTab] = useState<DashboardTab>(() => readInitialTab());
   const [refreshing, setRefreshing] = useState(false);
 
@@ -130,11 +122,7 @@ export function App() {
       if (!silent) setLoading(true);
       else setRefreshing(true);
       try {
-        const [status, meta] = await Promise.all([
-          api.getStatus(),
-          api.getBuildMeta().catch(() => ({ commit: null, builtAt: null })),
-        ]);
-        setBuildMeta(meta);
+        const status = await api.getStatus();
         setGateUnlocked(status.gateUnlocked);
         setPhase(status.phase);
         setCountdownAt(status.countdownAt);
@@ -255,25 +243,6 @@ export function App() {
     await refreshState(false);
   }
 
-  async function handleDownloadKeyBackup() {
-    if (!me || me.user.keyMode !== "managed" || !me.user.encryptedPrivateKey) return;
-    const wrapB64 = loadSessionWrapKey();
-    if (!wrapB64) return;
-    try {
-      const wrapKey = await importKeyWrapKeyBase64(wrapB64);
-      const pem = await unwrapPrivateKeyPem(me.user.encryptedPrivateKey, wrapKey);
-      const blob = new Blob([pem], { type: "application/x-pem-file" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `hype-secreto-${me.user.username.toLowerCase().replace(/\s+/g, "-")}-privada.pem`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      // ignora
-    }
-  }
-
   if (route === "/admin") {
     return <AdminPage onBack={() => navigate("/")} />;
   }
@@ -318,11 +287,6 @@ export function App() {
     );
   }
 
-  const canDownloadBackup =
-    me.user.keyMode === "managed" &&
-    Boolean(loadSessionWrapKey()) &&
-    Boolean(me.user.encryptedPrivateKey);
-
   const openTabs: Array<{ value: DashboardTab; label: string; badge?: string }> = [
     { value: "home", label: "Início" },
     {
@@ -358,16 +322,6 @@ export function App() {
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <div className="flex items-center gap-3">
             <Logo size="md" />
-            <button
-              type="button"
-              onClick={() => setAuditOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-line-hi bg-surface px-2.5 py-1 font-mono text-[11px] text-soft transition-colors hover:border-soft/50 hover:text-ink"
-              title="Detalhes de criptografia e commit de auditoria"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-ok" />
-              <span>E2EE</span>
-              {buildMeta.commit ? <span className="text-faint">· {buildMeta.commit}</span> : null}
-            </button>
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -428,36 +382,11 @@ export function App() {
             onChange={setTab}
             options={me.phase === "open" ? openTabs : drawnTabs}
           />
-
-          {canDownloadBackup && me.phase === "drawn" ? (
-            <Button variant="ghost" size="sm" onClick={() => void handleDownloadKeyBackup()}>
-              <Download className="h-3.5 w-3.5" />
-              Backup .pem
-            </Button>
-          ) : null}
         </div>
-
-        {autoSyncedDraft && me.phase === "drawn" ? (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-ok/35 bg-ok/10 px-4 py-3 text-[13px] text-ok">
-            <span>
-              Seu endereço preenchido antes do sorteio foi re-criptografado automaticamente e
-              entregue para quem tirou você.
-            </span>
-            <button
-              type="button"
-              onClick={() => setAutoSyncedDraft(false)}
-              className="font-mono text-[11px] underline underline-offset-4"
-            >
-              OK
-            </button>
-          </div>
-        ) : null}
 
         {activeTab === "home" ? (
           <HomeOverview
             me={me}
-            canDownloadBackup={canDownloadBackup}
-            onDownloadBackup={() => void handleDownloadKeyBackup()}
             onStatusUpdated={() => void refreshState(true)}
             onGoToTab={(nextTab) => setTab(nextTab)}
           />
@@ -478,7 +407,6 @@ export function App() {
             mode="draft"
             ownPublicKeyPem={me.user.publicKeyPem}
             recipientPublicKeyPem={me.user.publicKeyPem}
-            recipientFingerprint={me.user.publicKeyFingerprint}
             alreadySubmitted={Boolean(me.user.draftEncryptedProfile)}
             profileUpdatedAt={me.user.draftUpdatedAt}
             draftEnvelope={me.user.draftEncryptedProfile}
@@ -491,13 +419,11 @@ export function App() {
 
         {activeTab === "shipping" &&
         me.phase === "drawn" &&
-        me.secretSantaPublicKeyPem &&
-        me.secretSantaKeyFingerprint ? (
+        me.secretSantaPublicKeyPem ? (
           <ShippingForm
             mode="final"
             ownPublicKeyPem={me.user.publicKeyPem}
             recipientPublicKeyPem={me.secretSantaPublicKeyPem}
-            recipientFingerprint={me.secretSantaKeyFingerprint}
             alreadySubmitted={me.user.hasSubmittedProfile}
             needsReencrypt={me.user.needsProfileReencrypt}
             profileUpdatedAt={me.user.profileUpdatedAt}
@@ -528,8 +454,6 @@ export function App() {
           }}
         />
       ) : null}
-
-      <AuditModal open={auditOpen} onClose={() => setAuditOpen(false)} buildMeta={buildMeta} />
     </div>
   );
 }

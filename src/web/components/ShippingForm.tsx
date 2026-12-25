@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, ExternalLink, Eye, KeyRound, Lock, Search, ShieldCheck, Upload } from "lucide-react";
+import { CheckCircle2, ExternalLink, Eye, KeyRound, Lock, Search, Upload } from "lucide-react";
 import {
   decryptEnvelope,
   deriveClientSecrets,
@@ -102,7 +102,6 @@ export function ShippingForm({
   mode,
   ownPublicKeyPem,
   recipientPublicKeyPem,
-  recipientFingerprint,
   alreadySubmitted,
   needsReencrypt = false,
   profileUpdatedAt,
@@ -115,7 +114,6 @@ export function ShippingForm({
   mode: "draft" | "final";
   ownPublicKeyPem: string;
   recipientPublicKeyPem: string;
-  recipientFingerprint: string;
   alreadySubmitted: boolean;
   needsReencrypt?: boolean;
   profileUpdatedAt: string | null;
@@ -248,8 +246,8 @@ export function ShippingForm({
     } catch {
       setUnlockError(
         keyMode === "managed"
-          ? "Senha incorreta para destrancar seu endereço salvo."
-          : "Chave privada PEM inválida para abrir seu endereço salvo.",
+          ? "Senha incorreta."
+          : "Chave privada inválida.",
       );
     } finally {
       setUnlockBusy(false);
@@ -287,8 +285,8 @@ export function ShippingForm({
     } catch {
       setReencryptError(
         keyMode === "managed"
-          ? "Senha incorreta para destrancar seu rascunho."
-          : "Chave privada PEM inválida para abrir seu rascunho.",
+          ? "Senha incorreta."
+          : "Chave privada inválida.",
       );
     } finally {
       setReencryptBusy(false);
@@ -322,7 +320,7 @@ export function ShippingForm({
     setUf(result.uf);
     setCepStatus({
       state: "found",
-      text: "Endereço preenchido automaticamente (consulta feita direto no seu navegador).",
+      text: "Endereço preenchido automaticamente.",
     });
 
     if (result.rua && !semNumero && !numero) {
@@ -383,7 +381,7 @@ export function ShippingForm({
       setSavedJustNow(true);
       onSaved();
     } catch (err) {
-      setSubmitError(err instanceof ApiError ? err.message : "Erro ao criptografar e salvar.");
+      setSubmitError(err instanceof ApiError ? err.message : "Erro ao salvar endereço.");
     } finally {
       setSaving(false);
     }
@@ -410,29 +408,18 @@ export function ShippingForm({
           <Lock className="h-4 w-4 text-ok" />
           <div className="text-[13px]">
             <p className="font-medium text-ink">
-              {mode === "draft"
-                ? "Pré-cadastro criptografado com a sua própria chave pública"
-                : "Criptografado no seu navegador para quem tirou você"}
+              {mode === "draft" ? "Seus dados de entrega" : "Endereço de entrega"}
             </p>
-            <p className="text-soft">
-              {mode === "draft"
-                ? "O servidor nunca vê seu endereço. Após o sorteio, seu navegador re-criptografa automaticamente para quem te tirou."
-                : "Chave pública anônima: "}
-              {mode === "final" ? (
-                <span className="font-mono text-ink">{recipientFingerprint}</span>
-              ) : null}
-            </p>
+            <p className="text-soft">Só quem tirou você vê seu endereço.</p>
           </div>
         </div>
         {alreadySubmitted && !needsReencrypt ? (
           <Badge tone="ok">
             <CheckCircle2 className="h-3 w-3" />
-            {mode === "draft" ? "Endereço salvo" : "Dados enviados"}
+            {mode === "draft" ? "Salvo" : "Enviado"}
           </Badge>
         ) : (
-          <Badge tone="warn">
-            {needsReencrypt ? "Sincronização pendente" : "Pendente"}
-          </Badge>
+          <Badge tone="warn">Pendente</Badge>
         )}
       </div>
 
@@ -443,24 +430,16 @@ export function ShippingForm({
         >
           <div className="flex items-center gap-2 text-ink">
             <KeyRound className="h-4 w-4 text-ok" />
-            <h3 className="text-[15px] font-semibold">
-              {needsReencrypt
-                ? "Sincronize sua criptografia de entrega"
-                : "Você já preencheu seus dados antes do sorteio"}
-            </h3>
+            <h3 className="text-[15px] font-semibold">Confirme seu endereço</h3>
           </div>
           <p className="text-[13px] text-soft">
-            {needsReencrypt
-              ? keyMode === "managed"
-                ? "Digite sua senha de login uma vez para o navegador sincronizar automaticamente seu endereço salvo, sem precisar preencher nada de novo."
-                : "Cole ou carregue sua chave privada PEM localmente para sincronizar automaticamente seu endereço salvo."
-              : keyMode === "managed"
-                ? "Digite sua senha de login para o navegador abrir seu rascunho localmente e re-criptografar direto para quem te tirou, sem precisar preencher tudo de novo."
-                : "Cole ou carregue sua chave privada PEM localmente para abrir seu rascunho e re-criptografar para quem te tirou."}
+            {keyMode === "managed"
+              ? "Digite sua senha uma vez para confirmar o endereço que você já tinha preenchido."
+              : "Carregue sua chave para confirmar o endereço salvo."}
           </p>
 
           {keyMode === "managed" ? (
-            <Field label="Sua senha de login" error={reencryptError ?? undefined}>
+            <Field label="Sua senha" error={reencryptError ?? undefined}>
               <input
                 type="password"
                 value={reencryptPassword}
@@ -472,12 +451,12 @@ export function ShippingForm({
             </Field>
           ) : (
             <Field
-              label="Sua chave privada PEM"
+              label="Sua chave privada"
               error={reencryptError ?? undefined}
               right={
                 <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-soft hover:text-ink">
                   <Upload className="h-3 w-3" />
-                  Carregar .pem
+                  Carregar arquivo
                   <input
                     type="file"
                     accept=".pem,.key,.txt"
@@ -510,11 +489,7 @@ export function ShippingForm({
                 (keyMode === "managed" ? !reencryptPassword : !reencryptPem.trim())
               }
             >
-              {reencryptBusy
-                ? "Sincronizando..."
-                : needsReencrypt
-                  ? "Sincronizar agora"
-                  : "Confirmar e enviar meu rascunho agora"}
+              {reencryptBusy ? "Confirmando..." : "Confirmar endereço"}
             </Button>
             {!showEmptyOverrideForm ? (
               <Button
@@ -523,7 +498,7 @@ export function ShippingForm({
                 size="sm"
                 onClick={() => setShowEmptyOverrideForm(true)}
               >
-                Ou preencher um novo endereço do zero
+                Ou preencher um novo endereço
               </Button>
             ) : null}
           </div>
@@ -541,9 +516,7 @@ export function ShippingForm({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 text-ink">
               <CheckCircle2 className="h-5 w-5 text-ok" />
-              <h3 className="type-heading-sm">
-                Seus dados já estão salvos e criptografados
-              </h3>
+              <h3 className="type-heading-sm">Seu endereço já está salvo</h3>
             </div>
             {profileUpdatedAt ? (
               <span className="font-mono text-[11px] text-soft">
@@ -555,14 +528,12 @@ export function ShippingForm({
           {draftEnvelope ? (
             <form onSubmit={handleUnlockSavedDraft} className="space-y-4">
               <p className="text-[13px] text-soft">
-                Por segurança, seu endereço fica trancado quando você abre uma nova aba ou reabre o
-                navegador (por isso o formulário não aparece aberto). Digite sua{" "}
-                {keyMode === "managed" ? "senha de login" : "chave privada PEM"} para visualizar ou
-                editar o endereço salvo localmente.
+                Digite sua {keyMode === "managed" ? "senha" : "chave privada"} uma vez para ver ou
+                editar o endereço neste navegador.
               </p>
 
               {keyMode === "managed" ? (
-                <Field label="Sua senha de login" error={unlockError ?? undefined}>
+                <Field label="Sua senha" error={unlockError ?? undefined}>
                   <input
                     type="password"
                     value={unlockPassword}
@@ -574,12 +545,12 @@ export function ShippingForm({
                 </Field>
               ) : (
                 <Field
-                  label="Sua chave privada PEM"
+                  label="Sua chave privada"
                   error={unlockError ?? undefined}
                   right={
                     <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-soft hover:text-ink">
                       <Upload className="h-3 w-3" />
-                      Carregar .pem
+                      Carregar arquivo
                       <input
                         type="file"
                         accept=".pem,.key,.txt"
@@ -613,7 +584,7 @@ export function ShippingForm({
                   }
                 >
                   <Eye className="h-4 w-4" />
-                  {unlockBusy ? "Destrancando..." : "Ver / editar meu endereço salvo"}
+                  {unlockBusy ? "Abrindo..." : "Ver / editar endereço"}
                 </Button>
                 <Button
                   type="button"
@@ -621,22 +592,22 @@ export function ShippingForm({
                   size="sm"
                   onClick={() => setShowEmptyOverrideForm(true)}
                 >
-                  Preencher outro endereço do zero
+                  Preencher outro endereço
                 </Button>
               </div>
             </form>
           ) : (
             <div className="space-y-3">
               <p className="text-[13px] text-soft">
-                Seus dados já foram criptografados e enviados para quem te tirou. Se precisar
-                alterar algum campo, clique abaixo para preencher novamente e salvar por cima.
+                Seus dados já foram enviados para quem te tirou. Se precisar alterar algo, clique
+                abaixo para preencher novamente.
               </p>
               <Button
                 type="button"
                 variant="secondary"
                 onClick={() => setShowEmptyOverrideForm(true)}
               >
-                Sobrescrever com novo endereço
+                Atualizar endereço
               </Button>
             </div>
           )}
@@ -647,11 +618,7 @@ export function ShippingForm({
         <div className="flex items-center gap-2 rounded-xl border border-ok/30 bg-ok/10 px-4 py-3 text-[13px] text-ok">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>
-            {draftLoaded
-              ? "Endereço salvo carregado abaixo"
-              : mode === "draft"
-                ? "Rascunho criptografado salvo"
-                : "Seus dados já foram enviados criptografados"}
+            {draftLoaded ? "Endereço salvo carregado abaixo" : "Seu endereço já está salvo"}
             {profileUpdatedAt
               ? ` (${new Date(profileUpdatedAt).toLocaleString("pt-BR")})`
               : ""}
@@ -899,24 +866,20 @@ export function ShippingForm({
 
         {savedJustNow ? (
           <div className="flex items-center gap-2 rounded-md border border-ok/30 bg-ok/10 px-3.5 py-2.5 text-[13px] text-ok">
-            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
             {mode === "draft"
-              ? "Rascunho criptografado salvo! Após o sorteio, será entregue ao seu amigo secreto."
-              : "Dados criptografados com sucesso e salvos para quem tirou você."}
+              ? "Endereço salvo! Após o sorteio, será enviado para quem tirou você."
+              : "Endereço salvo com sucesso."}
           </div>
         ) : null}
 
         <div className="flex justify-end">
           <Button type="submit" variant="primary" size="lg" disabled={saving}>
             {saving
-              ? "Criptografando e salvando..."
-              : mode === "draft"
-                ? alreadySubmitted
-                  ? "Atualizar rascunho criptografado"
-                  : "Salvar rascunho criptografado"
-                : alreadySubmitted
-                  ? "Atualizar dados criptografados"
-                  : "Criptografar e salvar"}
+              ? "Salvando..."
+              : alreadySubmitted
+                ? "Atualizar endereço"
+                : "Salvar endereço"}
           </Button>
         </div>
       </form>

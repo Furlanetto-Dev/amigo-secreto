@@ -151,7 +151,7 @@ export function LiveDrawOverlay({
           {autoSyncedDraft ? (
             <div className="mt-5 inline-flex items-center gap-2 rounded-full border border-ok/30 bg-ok/10 px-3.5 py-1.5 text-[12px] text-ok">
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              Seu endereço pré-cadastrado já foi re-criptografado para quem te tirou.
+              Seu endereço pré-cadastrado já foi enviado para quem te tirou.
             </div>
           ) : null}
 
